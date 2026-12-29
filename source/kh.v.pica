@@ -1,0 +1,41 @@
+; Eckpunkte: Bildpunkte mal w, die Tiefe mal w (-w vorn bis 0 fern), w; map/zmap bringen sie aufs Ziel.
+; Schatten: der Punkt rutscht entlang drop bis auf die Ebene plane (sonst beide 0)
+.fvec map, zmap, drop, plane
+.constf c(0.003921569, 0.0, 1.0, 0.984375)
+; alles durch 4096: w reicht beim Himmel ueber 2^22, das Produkt dreier solcher Werte passt nicht in die 24-Bit-Zahlen
+; des Grafikchips (bis 2^64), und die Flaeche fehlt
+.constf small(0.000244140625, 0.000244140625, 0.000244140625, 0.000244140625)
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+.out outtc1 texcoord1
+.alias inpos v0
+.alias inclr v1
+.alias intex v2
+.proc main
+	; x am Bildschirm wird y des (gedrehten) Bildspeichers
+	mov r1, small
+	mul r0, r1, inpos
+	mov r3, r0
+	mov r3.z, c.z
+	dp4 r3.w, plane, r3
+	mul r3, drop, r3.wwww
+	add r0, r0, r3
+	mul r1.x, map.x, r0.y
+	mul r2.x, map.y, r0.w
+	add outpos.x, r1.x, r2.x
+	mul r1.y, map.z, r0.x
+	mul r2.y, map.w, r0.w
+	add outpos.y, r1.y, r2.y
+	mul r1.z, zmap.x, r0.z
+	mul r2.z, zmap.y, r0.w
+	add outpos.z, r1.z, r2.z
+	mov outpos.w, r0.w
+	mul r2, c.xxxx, inclr
+	mov outclr, r2
+	mov outtc0, intex
+	mul r3.x, c.w, r2.x
+	mov r3.yzw, c.yyzz
+	mov outtc1, r3
+	end
+.end
