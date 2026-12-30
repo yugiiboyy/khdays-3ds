@@ -17,6 +17,7 @@ $steps = @{
     menus = T 'KH2-Menüs, Schrift und Titelbild umwandeln' 'Converting KH2 menus, font and title screen'
     videos = T 'HD-Filmszenen umwandeln' 'Converting HD movie scenes'
     runtime = T 'Port zusammenbauen' 'Linking the port'
+    cia = T 'CIA für das HOME-Menü bauen' 'Building the CIA for the HOME Menu'
     finish = T 'SD-Ordner fertigstellen' 'Finishing the SD folder'
 }
 $errors = @{
@@ -31,7 +32,7 @@ $errors = @{
 }
 
 $form = New-Object Windows.Forms.Form -Property @{
-    Text = 'KH Days 3DS Builder'; ClientSize = '700,668'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedSingle'; MaximizeBox = $false
+    Text = 'KH Days 3DS Builder'; ClientSize = '700,694'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedSingle'; MaximizeBox = $false
     Font = New-Object Drawing.Font('Segoe UI', 9.5); BackColor = 'White'; AutoScaleMode = 'None'
 }
 function Add-Control($type, $x, $y, $w, $h, $text) {
@@ -72,31 +73,32 @@ $checks = @{}
 $checks.figures = Add-Control CheckBox 24 192 656 24 (T 'KH2-Figuren und -Bewegungen (braucht die KH2-ISO)' 'KH2 characters and motions (needs the KH2 ISO)')
 $checks.menus = Add-Control CheckBox 24 218 656 24 (T 'KH2-Menüs, Schrift und HD-Titelbild (braucht KH2-ISO und PC-Fassung)' 'KH2 menus, font and HD title screen (needs the KH2 ISO and the PC version)')
 $checks.videos = Add-Control CheckBox 24 244 656 24 (T 'HD-Filmszenen (braucht die PC-Fassung, etwa 2,9 GB mehr auf der SD-Karte)' 'HD movie scenes (needs the PC version, about 2.9 GB more on the SD card)')
-Add-Field iso 278 (T 'KH2 Final Mix, PS2 (.iso)' 'KH2 Final Mix, PS2 (.iso)') file 'PS2 (*.iso)|*.iso'
-Add-Field pc 312 (T 'Ordner von HD 1.5+2.5 (PC)' 'HD 1.5+2.5 folder (PC)') folder ''
-Add-Field work 346 (T 'Arbeitsordner' 'Work folder') folder ''
+$checks.cia = Add-Control CheckBox 24 270 656 24 (T 'Auch als CIA für das HOME-Menü (3D-Banner mit den KH2-Figuren; lädt makerom von GitHub)' 'Also as a CIA for the HOME Menu (3D banner with the KH2 characters; downloads makerom from GitHub)')
+Add-Field iso 304 (T 'KH2 Final Mix, PS2 (.iso)' 'KH2 Final Mix, PS2 (.iso)') file 'PS2 (*.iso)|*.iso'
+Add-Field pc 338 (T 'Ordner von HD 1.5+2.5 (PC)' 'HD 1.5+2.5 folder (PC)') folder ''
+Add-Field work 372 (T 'Arbeitsordner' 'Work folder') folder ''
 
-$tools = Add-Control Label 20 384 660 22 ''
+$tools = Add-Control Label 20 410 660 22 ''
 $links = @(
     @{ key = 'python'; name = 'Python 3.12+'; url = 'https://www.python.org/downloads/windows/' },
     @{ key = 'dkp'; name = 'devkitPro (3DS Development)'; url = 'https://devkitpro.org/wiki/Getting_Started' },
     @{ key = 'ffmpeg'; name = 'ffmpeg'; url = 'https://ffmpeg.org/download.html' })
 $x = 20
 foreach ($l in $links) {
-    $c = Add-Control LinkLabel $x 408 10 22 $l.name
+    $c = Add-Control LinkLabel $x 434 10 22 $l.name
     $c.AutoSize = $true; $c.Tag = $l.url
     $c.Add_LinkClicked({ Start-Process $this.Tag })
     $l.control = $c; $x += 215
 }
-$go = Add-Control Button 20 440 200 38 (T 'Port bauen' 'Build the port')
+$go = Add-Control Button 20 466 200 38 (T 'Port bauen' 'Build the port')
 $go.Font = New-Object Drawing.Font('Segoe UI Semibold', 11)
-$open = Add-Control Button 230 440 200 38 (T 'SD-Ordner öffnen' 'Open SD folder')
+$open = Add-Control Button 230 466 200 38 (T 'SD-Ordner öffnen' 'Open SD folder')
 $open.Enabled = $false
-$again = Add-Control Button 480 440 200 38 (T 'Programme neu suchen' 'Search programs again')
-$status = Add-Control Label 20 490 660 40 ''
-$bar = Add-Control ProgressBar 20 532 660 18 ''
+$again = Add-Control Button 480 466 200 38 (T 'Programme neu suchen' 'Search programs again')
+$status = Add-Control Label 20 516 660 40 ''
+$bar = Add-Control ProgressBar 20 558 660 18 ''
 $bar.Maximum = 1000
-$log = Add-Control TextBox 20 560 660 92 ''
+$log = Add-Control TextBox 20 586 660 92 ''
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'; $log.BackColor = 'WhiteSmoke'
 $log.Font = New-Object Drawing.Font('Consolas', 8.5)
 
@@ -145,11 +147,11 @@ function Update-Fields {
 }
 function Get-Job {
     [ordered]@{ rom = $fields.rom.box.Text.Trim(); iso = $fields.iso.box.Text.Trim(); pc = $fields.pc.box.Text.Trim(); work = $fields.work.box.Text.Trim().Replace('\', '/')
-                ffmpeg = "$($state.ffmpeg)"; language = @('en', 'de')[$speech.SelectedIndex]; figures = $checks.figures.Checked; menus = $checks.menus.Checked; videos = $checks.videos.Checked }
+                ffmpeg = "$($state.ffmpeg)"; language = @('en', 'de')[$speech.SelectedIndex]; figures = $checks.figures.Checked; menus = $checks.menus.Checked; videos = $checks.videos.Checked; cia = $checks.cia.Checked }
 }
 function Set-Job($j) {
     foreach ($k in 'rom', 'iso', 'pc', 'work') { if ($j.$k) { $fields[$k].box.Text = "$($j.$k)".Replace('/', '\') } }
-    foreach ($k in 'figures', 'menus', 'videos') { $checks[$k].Checked = [bool]$j.$k }
+    foreach ($k in 'figures', 'menus', 'videos', 'cia') { $checks[$k].Checked = [bool]$j.$k }
     $speech.SelectedIndex = [int]($j.language -eq 'de')
 }
 function Show-Error($code, $detail) {
@@ -224,6 +226,7 @@ function Update-Progress {
     elseif ($code -eq 0 -and -not $state.failed) {
         $bar.Value = 1000; $open.Enabled = $true; $status.ForeColor = 'ForestGreen'
         $status.Text = T 'Fertig! Kopiere den Ordner „3ds“ auf deine SD-Karte und starte khdays im Homebrew Launcher.' 'Done! Copy the "3ds" folder to your SD card and start khdays from the Homebrew Launcher.'
+        if ($checks.cia.Checked) { $status.Text = T 'Fertig! Kopiere die Ordner „3ds“ und „cias“ auf deine SD-Karte und installiere cias/khdays.cia mit FBI. Der Ordner „3ds“ wird weiter gebraucht.' 'Done! Copy the "3ds" and "cias" folders to your SD card and install cias/khdays.cia with FBI. The "3ds" folder is still needed.' }
     }
     elseif ($state.failed) { Show-Error $state.failed.code $state.failed.text }
     else { Show-Error build "Exit code $code, builder.log" }

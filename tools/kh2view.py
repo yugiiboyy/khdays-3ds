@@ -105,8 +105,8 @@ def worlds(d, h):
 f32 = lambda x: struct.unpack("<f", struct.pack("<I", x))[0]
 
 
-def triangles(d, parts=None):
-    """parts: Liste, in die je Dreieck (Teil, Knochen der drei Ecken) kommt"""
+def triangles(d, parts=None, sides=None):
+    """parts: Liste, in die je Dreieck (Teil, Knochen der drei Ecken) kommt; sides: ebenso 0 (beidseitig), 2 oder 3 (Umlaufsinn)"""
     n, model, tex = U("<I", d, 4)[0], None, None
     for i in range(n):
         t, at, size = U("<H", d, 16 + 16 * i)[0], *U("<II", d, 24 + 16 * i)
@@ -157,6 +157,8 @@ def triangles(d, parts=None):
                     owner.append(own[i] if own else bone[i])
                     if k >= 2 and q[3] & 0xF0 != 0x10:
                         out.append((texture, strip[-3:]))
+                        if sides is not None:
+                            sides.append((q[3] & 0xF0) >> 4)
                         if parts is not None:
                             parts.append((s, owner[-3:]))
                 stream, mats = bytearray(), []

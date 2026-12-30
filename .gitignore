@@ -39,3 +39,4 @@ symbol/
 *.jpg
 # Ausnahme: die Screenshots der README
 !docs/bilder/*.png
+!art/*.png

@@ -1,6 +1,6 @@
 """Baut aus den eigenen Spieldateien den fertigen Ordner fuer die SD-Karte. Gestartet wird er vom Fenster (Builder.cmd), geht aber auch so:
 python builder/build.py auftrag.json
-auftrag.json: {"rom": "...nds", "work": "C:/khdays-builder", "iso": "", "pc": "", "ffmpeg": "", "language": "en", "figures": false, "menus": false, "videos": false}
+auftrag.json: {"rom": "...nds", "work": "C:/khdays-builder", "iso": "", "pc": "", "ffmpeg": "", "language": "en", "figures": false, "menus": false, "videos": false, "cia": false}
 Alle Spieldateien werden nur gelesen. Fertige Schritte merkt sich der Arbeitsordner: nach einem Abbruch geht es dort weiter."""
 import hashlib, io, json, os, re, shutil, subprocess, sys, threading, time, urllib.request, zipfile
 from pathlib import Path
@@ -15,6 +15,9 @@ GITHUB = os.environ.get("KHDAYS_GITHUB", "https://github.com/Yokimitsuro")
 ROMS = {"3cbbe3f15b49fc26f43edaf0050899b3cc1091a25e7a496373409c7c8c6fd0cb": "US", "1ecf5e7a41a2ae48e7c5fd3f678e5a79e854d843f1a1fa3a952a41b14e51ec4f": "EU"}
 NEEDED = ["devkitARM/bin/arm-none-eabi-g++.exe", "libctru/include/3ds.h", "libctru/include/citro3d.h", "tools/bin/3dsxtool.exe",
           "tools/bin/smdhtool.exe", "tools/bin/picasso.exe", "tools/bin/bin2s.exe", "msys2/usr/bin/make.exe", "msys2/usr/bin/sh.exe"]
+# baut die CIA; Pruefsumme wie auf der Seite des Projekts angegeben
+MAKEROM = ("https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-win_x86_64.zip",
+           "88df4455e60556374e202d507f54ee03fac7493ec9554ab853157524b6d69db0")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -42,7 +45,7 @@ class Builder:
         self.marks.mkdir(exist_ok=True)
         self.rom = Path(job["rom"])
         self.lang = "de" if job.get("language") == "de" else "en"
-        self.figures, self.menus, self.videos = (bool(job.get(k)) for k in ("figures", "menus", "videos"))
+        self.figures, self.menus, self.videos, self.cia = (bool(job.get(k)) for k in ("figures", "menus", "videos", "cia"))
         self.iso, self.pc, self.ff = Path(job.get("iso") or "-"), Path(job.get("pc") or "-"), job.get("ffmpeg") or ""
         self.jobs = os.cpu_count() or 4
         shims = self.work / "bin"
@@ -132,11 +135,8 @@ class Builder:
             raise Stop("space", f"{need} GB of free space are needed on the drive of the work folder")
         self.say("Python", sys.version.split()[0], "| Kerne", self.jobs, "| Days:", region, self.lang, "| PC-Fassung:", self.font, self.films)
 
-    def fetch(self, name, commit, to):
-        mark = to / ".stand"
-        if mark.exists() and mark.read_text() == commit:
-            return
-        url, data = f"{GITHUB}/{name}/archive/{commit}.zip", io.BytesIO()
+    def download(self, url):
+        data = io.BytesIO()
         self.say("Lade", url)
         try:
             with urllib.request.urlopen(url, timeout=60) as r:
@@ -144,8 +144,19 @@ class Builder:
                 while chunk := r.read(1 << 18):
                     data.write(chunk)
                     self.part(data.tell() / total * 0.8 if total else 0.4)
+        except OSError as e:
+            raise Stop("download", f"{url}: {e}")
+        return data
+
+    def fetch(self, name, commit, to):
+        mark = to / ".stand"
+        if mark.exists() and mark.read_text() == commit:
+            return
+        url = f"{GITHUB}/{name}/archive/{commit}.zip"
+        data = self.download(url)
+        try:
             archive = zipfile.ZipFile(data)
-        except (OSError, zipfile.BadZipFile) as e:
+        except zipfile.BadZipFile as e:
             raise Stop("download", f"{url}: {e}")
         if to.exists():
             shutil.rmtree(to)
@@ -263,11 +274,43 @@ class Builder:
         self.make("-f", "runtime.mk")
         old.write_text(new)
         self.part(0.7)
+        (self.src / "build/symbol.png").unlink(missing_ok=True)
+        if self.figures or self.menus:
+            self.own_banner("build/symbol.png")
         made = self.src / "build/khdays.3dsx"
         made.unlink(missing_ok=True)
         self.run(MSYS / "sh.exe", "link.sh")
         if not made.exists():
             raise Stop("build", "link.sh did not produce khdays.3dsx")
+
+    def own_banner(self, to):
+        """Banner oder Symbol mit Roxas aus der eigenen ISO, der Schriftzug aus der PC-Fassung, wenn sie da ist"""
+        self.tool("banner_own", self.iso, self.mare or "-", self.ff if self.mare else "-", to)
+
+    def installable(self):
+        """CIA fuer das HOME-Menue; die Spieldaten bleiben im Ordner 3ds/khdays"""
+        url, digest = MAKEROM
+        exe, mark = self.work / "bin/makerom.exe", self.marks / "makerom"
+        if not exe.exists() or not mark.exists() or mark.read_text() != digest + hashlib.sha256(exe.read_bytes()).hexdigest():
+            data = self.download(url).getvalue()
+            if hashlib.sha256(data).hexdigest() != digest:
+                raise Stop("download", f"{url}: wrong checksum")
+            exe.write_bytes(zipfile.ZipFile(io.BytesIO(data)).read("makerom.exe"))
+            mark.write_text(digest + hashlib.sha256(exe.read_bytes()).hexdigest())
+        self.part(0.4)
+        made, to = self.src / "build/khdays.cia", self.work / "SD/cias/khdays.cia"
+        made.unlink(missing_ok=True)
+        if self.figures or self.menus:
+            self.own_banner("build/banner.bnr")
+        else:
+            self.tool("plain_banner", "art/banner.png", "build/banner.bnr")
+        self.env["MAKEROM"] = exe.as_posix()
+        self.run(MSYS / "sh.exe", "cia.sh")
+        if not made.exists():
+            raise Stop("build", "cia.sh did not produce khdays.cia")
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(made, to)
+        (self.marks / "cia").write_text("")
 
     def finish(self):
         self.sd.mkdir(parents=True, exist_ok=True)
@@ -304,7 +347,8 @@ class Builder:
     def drop(self, key):
         """Abgewaehltes aus einem frueheren Lauf wieder entfernen, nur Dateien, die dieser Builder selbst angelegt hat"""
         gone = {"figures": [self.kh2 / "graphics"], "videos": [self.sd / "video"],
-                "menus": [self.kh2 / n for n in ("ui.bin", "text.bin", "titel.bin", "koepfe.bin", "klang")]}[key]
+                "menus": [self.kh2 / n for n in ("ui.bin", "text.bin", "titel.bin", "koepfe.bin", "klang")],
+                "cia": [self.work / "SD/cias/khdays.cia"]}[key]
         if (self.marks / key).exists() or (self.marks / (key + ".begonnen")).exists():
             for g in gone:
                 shutil.rmtree(g, ignore_errors=True) if g.is_dir() else g.unlink(missing_ok=True)
@@ -318,7 +362,12 @@ class Builder:
                 steps.append((key, weight, action))
             else:
                 self.drop(key)
-        steps += [("runtime", 5, self.runtime), ("finish", 2, self.finish)]
+        steps.append(("runtime", 5, self.runtime))
+        if self.cia:
+            steps.append(("cia", 2, self.installable))
+        else:
+            self.drop("cia")
+        steps.append(("finish", 2, self.finish))
         self.say("@plan", " ".join(f"{k}:{w}" for k, w, _ in steps))
         for key, _, action in steps:
             self.say("@schritt", key)

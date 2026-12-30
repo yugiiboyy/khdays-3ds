@@ -23,7 +23,7 @@ Alles im Ordner dieses Repos, in einer Bash mit `C:/devkitPro/msys2/usr/bin` im 
 
 `sh build_run.sh` erledigt die Schritte 3 bis 5 für geänderte Dateien und hält beim ersten Fehler an.
 
-Optional als CIA: `MAKEROM=<Pfad zu makerom> sh cia.sh` baut `build/khdays.cia`. Eigenes Symbol (`symbol/symbol.png`, 48 x 48) und Banner (`symbol/banner.bnr`) liegen nicht im Repo; ohne sie nimmt der Bau das Standardsymbol und kein Banner. `tools/banner.py`, `banner_model.py` und `banner3d.py` bauen ein Banner aus eigenen Bildern.
+Optional als CIA: `MAKEROM=<Pfad zu makerom> sh cia.sh` baut `build/khdays.cia`. Das Banner macht vorher `tools/banner_own.py <kh2.iso> <Mare.hed oder -> <ffmpeg oder -> build/banner.bnr` (drehender Roxas aus der eigenen ISO, Schriftzug aus der PC-Fassung), mit dem Ziel `build/symbol.png` auch das Symbol; ohne ISO `tools/plain_banner.py art/banner.png build/banner.bnr`. Ein eigenes Symbol (`symbol/symbol.png`, 48 x 48) und Banner (`symbol/banner.bnr`) gehen vor, sie liegen nicht im Repo. `VERSION` ist die Titelversion (1026); makerom wirft bei einfachen Zahlen die Bits 4 bis 9 weg. `tools/banner.py`, `banner_model.py` und `banner3d.py` bauen ein Banner aus eigenen Bildern.
 
 ## KH2-Dateien
 

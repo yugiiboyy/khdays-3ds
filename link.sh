@@ -4,7 +4,8 @@ set -e
 B=C:/devkitPro/devkitARM/bin
 export TMP="$(cygpath -m "$PWD")/build/tmp"; export TEMP="$TMP"
 ICON=symbol/symbol.png # eigenes Bild, 48 x 48; liegt nicht im Repo
-[ -f $ICON ] || ICON=C:/devkitPro/libctru/default_icon.png
+[ -f $ICON ] || ICON=build/symbol.png # aus der eigenen KH2-ISO: tools/banner_own.py
+[ -f $ICON ] || ICON=art/icon.png
 python - <<'PY'
 from pathlib import Path
 import re
