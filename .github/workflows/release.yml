@@ -1,0 +1,19 @@
+# Packs the builder as a ZIP and publishes it under Releases when a tag like builder-v21 is pushed.
+# The ZIP holds the same source files as this repository: no game files, no ready-made builds.
+name: Builder release
+on:
+  push:
+    tags: ["builder-v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pack
+        run: git archive --format=zip --prefix=KH-Days-3DS-Builder/ -o "KH-Days-3DS-$GITHUB_REF_NAME.zip" HEAD
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "KH-Days-3DS-$GITHUB_REF_NAME.zip" --verify-tag --title "KH Days 3DS Builder ${GITHUB_REF_NAME#builder-}" --notes-file docs/RELEASE.md

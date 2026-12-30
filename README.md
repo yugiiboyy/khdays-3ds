@@ -4,7 +4,7 @@ An unofficial, experimental native port of the DS game *Kingdom Hearts 358/2 Day
 
 > **This repository contains source code and a few screenshots only.** No ROM, no models, no textures, no music, no videos, no fonts, no keys and no ready-made builds. You need your own legally obtained copies of the games. Please do not ask for game files or builds in the issues.
 
-*Deutsch: Inoffizieller, experimenteller Port für den New 3DS. Hier liegen nur Quellcode und ein paar Screenshots, keine Spieldateien. `Builder.cmd` baut den Port aus deinen eigenen Spielkopien und zeigt sein Fenster auf einem deutschen Windows auf Deutsch. Aufbau und einzelne Bauschritte: [docs/AUFBAU.md](docs/AUFBAU.md).*
+*Deutsch: Inoffizieller, experimenteller Port für den New 3DS. Hier liegen nur Quellcode und ein paar Screenshots, keine Spieldateien. Der Builder unter [Releases](https://github.com/yugiiboyy/khdays-3ds/releases/latest) baut den Port aus deinen eigenen Spielkopien und zeigt sein Fenster auf einem deutschen Windows auf Deutsch. Aufbau und einzelne Bauschritte: [docs/AUFBAU.md](docs/AUFBAU.md).*
 
 ## Status
 
@@ -53,7 +53,7 @@ The builder turns your own game copies into a finished SD card folder. It contai
    - [devkitPro](https://devkitpro.org/wiki/Getting_Started), in `C:\devkitPro`, with "3DS Development" selected
    - [Python](https://www.python.org/downloads/windows/) 3.12 or newer
    - [ffmpeg](https://ffmpeg.org/download.html), only for the parts that use the PC version
-2. Download this repository (Code > Download ZIP), unpack it and double-click `Builder.cmd`.
+2. Download the builder ZIP from [Releases](https://github.com/yugiiboyy/khdays-3ds/releases/latest), unpack it and double-click `Builder.cmd`.
 3. Choose your files, press "Build the port" and wait. If you cancel or something fails, the next run continues after the last finished step.
 4. Copy the `3ds` folder from the `SD` folder to your SD card and start khdays from the Homebrew Launcher.
 5. With the CIA option: copy the `cias` folder as well and install `cias/khdays.cia` with FBI. The `3ds` folder is still needed, because the game files stay there.
