@@ -96,3 +96,26 @@ void __wrap_Ov005_LoadTextureResource(void *entry, int id)
     }
     __real_Ov005_LoadTextureResource(entry, id);
 }
+
+/* Szenen, die das Spiel selbst zeichnet: START fragt wie in den HD-Szenen, ob uebersprungen werden soll. Moeglich ist es, sobald
+ * das Skript sein Ziel dafuer kennt (+0x584); abgebrochen wird auf dem Weg des Pausenmenues. */
+extern int kh_ask_skip(void), GetMasterBrightnessMain(void), PauseMenu_GetMode(void), Session_IsActive(void), LoadGlobalU16At0(void);
+extern void SoundMgr_StopAllSePlayers(void), Ov023_RequestEventSkip(void);
+extern unsigned short gPadPressed;
+extern int data_ov023_0208a784[2];
+extern int __real_PauseMenu_PollInput(void);
+int __wrap_PauseMenu_PollInput(void)
+{
+    if ((gPadPressed & 8) && (LoadGlobalU16At0() & 4) && !Session_IsActive() && PauseMenu_GetMode() == 0 && GetMasterBrightnessMain() == 0) {
+        char *const root = (char *)data_ov023_0208a784[1];
+        if (root != NULL && *(int *)(root + 0x4b88 + 0x584) != 0 && *(int *)(root + 0x4b88 + 0x588) == 0) {
+            if (kh_ask_skip()) {
+                SoundMgr_StopAllSePlayers();
+                Ov023_RequestEventSkip();
+                GameState_SetField(0x2484, 1, 1);
+            }
+            return 0;
+        }
+    }
+    return __real_PauseMenu_PollInput();
+}

@@ -18,7 +18,9 @@ typedef struct KhLetters {
     KhLetter l[KH_LETTERS];
 } KhLetters;
 extern int kh_hd_text; /* optionen.txt: 0 aus */
-extern KhLetters kh_letters[2];
+extern KhLetters kh_letters[2];       /* gehoert dem 2D-Kern */
+extern KhLetters kh_letters_shown[2]; /* zum gezeigten Bild; gehoert dem Hauptkern */
+void kh_text_show(int engine);        /* der 2D-Kern ist fertig: uebernehmen */
 extern uint16_t kh_letter_at[192][256]; /* Nummer + 1 des Buchstabens, dem der Punkt gehoert */
 extern uint8_t kh_letter_row[192];
 /* 2D-Kern, je Werk: Beginn, sichtbare Kacheln der Textebenen, Auswertung */

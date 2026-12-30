@@ -14,6 +14,7 @@ LOGO, ART = (0, 0, 872, 632), (1056, 4, 982, 1001)  # x, y, Breite, Hoehe im Bla
 SCALE = 0.3075  # Bildpunkte des 3DS je Punkt des Blatts; oben und unten gleich, damit das Bild weitergeht
 LEFT, SPLIT = 28, 219  # linker Rand des Bildes unten; ab dieser Zeile liegt es auf dem unteren Bildschirm
 
+SHARP = "format=gbrp,unsharp=3:3:0.9:3:3:0.9,format=rgb24"  # beim starken Verkleinern gehen feine Linien verloren
 SOFT = ",geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*min(1,Y/34)'"  # der obere Rand laeuft ins Weiss aus
 
 
@@ -32,12 +33,14 @@ with tempfile.TemporaryDirectory() as folder:
     png = folder + "/blatt.png"
     l2d.png(png, w, h, sheet)
 
-    def picture(width, height, parts):
+    def picture(width, height, parts, last_step=""):
         chain, last = f"color=white:s={width}x{height},format=rgb24[b0]", "b0"
         for i, ((x, y, pw, ph), (tw, th), (at, top), more) in enumerate(parts):
             chain += (f";[0:v]format=rgba,crop={pw}:{ph}:{x}:{y},premultiply=inplace=1,scale={tw}:{th}:flags=lanczos,unpremultiply=inplace=1{more}[p{i}]"
                       f";[{last}][p{i}]overlay={at}:{top}:format=rgb[b{i + 1}]")
             last = f"b{i + 1}"
+        if last_step:
+            chain, last = chain + f";[{last}]{last_step}[fertig]", "fertig"
         raw = subprocess.run([ffmpeg, "-v", "error", "-i", png, "-filter_complex", chain, "-map", f"[{last}]", "-frames:v", "1",
                               "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
         assert len(raw) == width * height * 3
@@ -48,7 +51,7 @@ with tempfile.TemporaryDirectory() as folder:
     high = round(SPLIT * SCALE)
     # oben doppelte Breite: der Bildschirm zeigt 800 Punkte
     above = picture(800, 240, [((x, 0, pw, SPLIT), (2 * art[0], high), (800 - 2 * art[0], 240 - high), SOFT), (LOGO, (596, 217), (102, 1), "")])
-    below = picture(320, 240, [((x, SPLIT, pw, ph - SPLIT), art, (LEFT, 0), "")])
+    below = picture(320, 240, [((x, SPLIT, pw, ph - SPLIT), art, (LEFT, 0), "")], SHARP)
     small = subprocess.run([ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "320x240", "-i", "-", "-vf", "scale=256:192:flags=lanczos",
                             "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], input=below, capture_output=True, check=True).stdout
     small = b"".join(((small[i] >> 3) | (small[i + 1] >> 3) << 5 | (small[i + 2] >> 3) << 10).to_bytes(2, "little") for i in range(0, len(small), 3))

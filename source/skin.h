@@ -37,6 +37,7 @@ int kh_later_waiting(void);
 int kh_skin_start(void);     /* der Faden auf Kern 2; 0: nicht da */
 
 void kh_skin_list(int list);     /* ab jetzt gehoert alles zu Liste `list` (0..KH_SKIN_LISTS-1): ihr Speicher beginnt von vorn */
+uint32_t kh_skin_round(void);    /* zaehlt die Listen */
 void kh_skin_wait(int list);     /* bis alle Netze dieser Liste fertig sind */
 /* skin: 4x4 je Gelenk (spaltenweise), clip: 4x4 zeilenweise fertig fuer KhVtx.xyzw. Liefert die Nummer in der Liste oder -1. */
 int kh_skin_draw(const KhSkin *s, const float *skin, int joints, const float clip[16], const KhSkinLight *light,

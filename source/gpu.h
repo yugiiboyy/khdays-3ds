@@ -25,6 +25,7 @@ typedef struct KhLayers {
 typedef struct KhVideo {
     int wide;   /* 3D auf den ganzen oberen Bildschirm (400 statt 320 Punkte) */
     int smooth; /* Texturen weichzeichnen */
+    int figures; /* Helligkeit der KH2-Figuren in Prozent: ihre Texturen rechnen mit Licht ueber Weiss hinaus */
     int aa;     /* 0: 240x400, 1: 480x400, 2: 480x800 Punkte, beim Kopieren gemittelt */
 } KhVideo;
 extern KhVideo kh_video;

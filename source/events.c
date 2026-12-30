@@ -15,6 +15,7 @@ extern void kh_rom_report(void);
 extern void khdays_sound_bridge_event(u64 cycle);
 extern int kh_app_running(void);
 
+int kh_events_quiet; /* unser Menue steht im Bild: nur Zeit, Ton und Nachladen laufen weiter (ask.c) */
 u32 kh_vblanks_lost; /* das Spiel kam laenger als ein Bild nicht vorbei */
 static u64 alarm_at, next_vblank = KHDAYS_VBLANK_LINE * KHDAYS_CYCLES_PER_LINE;
 static int alarm_armed;
@@ -31,7 +32,7 @@ u64 khdays_events_vblank_time(void) { return next_vblank; }
 void khdays_events_update(void)
 {
     const u64 now = khdays_clock_cycles();
-    if (now >= next_vblank - KHDAYS_CYCLES_PER_FRAME + KHDAYS_VBLANK_CYCLES && now < next_vblank) {
+    if (!kh_events_quiet && now >= next_vblank - KHDAYS_CYCLES_PER_FRAME + KHDAYS_VBLANK_CYCLES && now < next_vblank) {
         kh_display_idle(); /* der VBlank ist vorbei: ab hier zeigt das DS das neue Bild */
     }
     khdays_sound_bridge_event(now);
@@ -43,7 +44,8 @@ void khdays_events_update(void)
         khdays_io_request_irq(1u << 21);
     }
     while (now >= next_vblank) {
-        if (now < next_vblank + KHDAYS_CYCLES_PER_FRAME) {
+        if (kh_events_quiet) {
+        } else if (now < next_vblank + KHDAYS_CYCLES_PER_FRAME) {
             khdays_display_vblank(vblank_count);
             kh_input_scan();
         } else {
@@ -62,6 +64,7 @@ void khdays_events_update(void)
         }
         khdays_arm7_frame();
         ++vblank_count;
+        if (kh_events_quiet) last_wait = vblank_count;
         if (vblank_count - last_wait > 300) { /* fuenf Sekunden ohne eine Pause des Spiels */
             last_wait = vblank_count;
             kh_trace("Das Spiel wartet nicht mehr", (const u32 *)__builtin_frame_address(0), 400);
@@ -114,9 +117,7 @@ void khdays_runtime_wait(void)
             }
             seen = vblank_count;
             report();
-            if (!kh_app_running()) {
-                exit(0);
-            }
+            kh_app_running(); /* beendet das Spiel, wenn es geschlossen wird */
         }
         if (irq_line()) {
             khdays_irq_deliver();

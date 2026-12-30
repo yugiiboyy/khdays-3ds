@@ -12,6 +12,7 @@
 #include "gpu.h"
 #include "skin.h"
 #include "title.h"
+#include "hdtext.h"
 #include "kh3ds.h"
 
 #define PIXELS (KHDAYS_SCREEN_W * KHDAYS_SCREEN_H)
@@ -48,6 +49,8 @@ static u32 redrawn;
 static KhLayers shown_a, shown_b; /* die zuletzt fertigen Ebenen: gelten weiter, solange der 2D-Kern noch zeichnet */
 static KhHud shown_hud;
 static u8 io3d[0x1070] __attribute__((aligned(4))); /* Register zum 3D des laufenden Bildes, auch wenn das 2D nachhinkt */
+static volatile int overrun; /* das Bild ist um, waehrend der 2D-Kern noch zeichnet: ab jetzt aendert das Spiel den Bildspeicher */
+static u32 torn; /* deshalb verworfene Bilder */
 static u32 late;      /* Bilder, in denen das 2D nicht rechtzeitig fertig war */
 static int slot[2]; /* welcher der beiden Puffer das letzte Bild des Werks haelt */
 
@@ -94,8 +97,9 @@ static u32 engine_sum(int engine)
 static void draw_2d(void)
 {
     const u64 began = svcGetSystemTick();
-    for (int e = 0; e < 2; ++e) {
+    for (int e = 1; e >= 0; --e) { /* zuerst Werk B, meist der Touchscreen: der ist so immer rechtzeitig fertig */
         static u32 last[2];
+        static int dropped[2];
         static Kh2dResult results[2];
         KhLayers *l = e ? &job.b : &job.a;
         const u32 sum = engine_sum(e);
@@ -108,12 +112,24 @@ static void draw_2d(void)
             khdays_gpu2d_skip_frame(&job.in, &states[e], e);
         } else {
             kh_2d_objects_only = e == 1 && job.hud.title ? kh_title_under() : NULL;
-            kh_2d_engine(&job.in, &states[e], e, l->back, l->front, &results[e], e ? NULL : &job.hud, job.hud.blue, l->label);
-            last[e] = sum;
+            Kh2dResult made;
+            kh_2d_engine(&job.in, &states[e], e, l->back, l->front, &made, e ? NULL : &job.hud, job.hud.blue, l->label);
 #ifdef KH_SLOW_2D /* Test: so lange braucht der 2D-Kern der Konsole */
             svcSleepThread(KH_SLOW_2D * 1000000ll);
 #endif
             ++redrawn;
+            if (overrun && dropped[e] < 3 && engine_sum(e) != sum) { /* halb alt, halb neu gezeichnet: das vorige Bild bleibt stehen */
+                ++dropped[e];
+                ++torn;
+                slot[e] ^= 1;
+                *l = buffers[slot[e]][e];
+                l->result = results[e];
+                l->fresh = 0;
+                continue;
+            }
+            dropped[e] = 0;
+            results[e] = made;
+            last[e] = sum;
         }
         l->result = results[e];
         l->fresh = !same;
@@ -126,6 +142,7 @@ static void worker(void *unused)
     (void)unused;
     for (;;) {
         LightEvent_Wait(&work);
+        if (kh_leaving) return;
         draw_2d();
         LightEvent_Signal(&done);
     }
@@ -143,20 +160,23 @@ void kh_2d_wait(void)
 
 extern int kh_display_again;
 
-/* Ist das 2D fertig? Wartet nur kurz; beim Umschalten oder Ueberblenden bis zum Ende, damit 2D und 3D zusammenpassen. */
+/* Ist das 2D fertig? Wartet nur kurz; beim Umschalten bis zum Ende, damit 2D und 3D zusammenpassen. */
 static int ready_2d(void)
 {
     if (running == 1) {
         int whole = kh_test_step != 0 || !kh_picture_on || kh_display_again;
         for (int e = 0; e < 2 && !whole; ++e) {
             const u8 *now = job.io + e * 0x1000;
-            whole = *(const u32 *)now != mode_2d[e].dispcnt || *(const u16 *)(now + 0x6c) != mode_2d[e].bright;
+            /* nur was 2D und 3D neu zusammensetzt: Betriebsart, 3D statt BG0, Anzeigeart, Speicherbank. Beim Blenden bringt jede Ebene
+             * ihre Helligkeit mit; dort Bild fuer Bild zu warten hielt das Spiel um ein Zehntel seiner Zeit an. */
+            whole = ((*(const u32 *)now ^ mode_2d[e].dispcnt) & 0x000f010fu) != 0;
         }
         whole |= *(const u16 *)(job.io + 0x304) != mode_2d[0].power;
         if (whole) {
             LightEvent_Wait(&done);
         } else if (LightEvent_WaitTimeout(&done, 300000) != 0) {
             ++late;
+            overrun = 1;
             return 0;
         }
         running = 2;
@@ -188,7 +208,7 @@ void kh_display_init(void)
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     for (int i = 0; i < 2 && worker_thread == NULL; ++i) {
         if (i == 1) APT_SetAppCpuTimeLimit(80); /* nur der New 3DS hat Kern 2; Kern 1 gehoert dem System */
-        worker_thread = threadCreate(worker, NULL, 0x4000, priority - 1, cores[i], true);
+        worker_thread = kh_thread("2D", worker, &work, 0x4000, priority - 1, cores[i]);
         if (worker_thread != NULL) {
             kh_log("2D zeichnet auf Kern %d", cores[i]);
         }
@@ -248,6 +268,7 @@ static void start_picture(void)
         }
     }
 #endif
+    overrun = 0;
     if (worker_thread != NULL) {
         running = 1;
         LightEvent_Signal(&work);
@@ -441,6 +462,10 @@ static void first_picture(void)
     if (!kh_gpu_init()) {
         kh_fatal("Der Grafikchip liess sich nicht einrichten");
     }
+    extern int kh_hud_ready(void);
+    extern void kh_tones_load(void);
+    kh_hud_ready(); /* jetzt, nicht erst beim Oeffnen des Lademenues: dort stockten Bild und Musik */
+    kh_tones_load();
 }
 
 void khdays_display_vblank(u32 frame)
@@ -455,12 +480,16 @@ void khdays_display_vblank(u32 frame)
     u64 began = svcGetSystemTick(), took;
     test_mode();
     count_fps();
+    extern int kh_gpu_release(void);
+    const int released = kh_gpu_release();
     kh_display_idle();
     if (running != 0) {
         if (ready_2d()) {
             shown_a = job.a;
             shown_b = job.b;
             shown_hud = job.hud;
+            if (shown_a.fresh) kh_text_show(0);
+            if (shown_b.fresh) kh_text_show(1);
             running = 0;
         }
         waited += svcGetSystemTick() - began;
@@ -472,16 +501,29 @@ void khdays_display_vblank(u32 frame)
         const u32 sum_a = screen_sum(0, list), sum_b = screen_sum(1, NULL);
         shown_a.fresh |= unshown[0];
         shown_b.fresh |= unshown[1];
-        const int all = kh_test_step != 0 || kh_display_again;
+        extern int kh_fade_in;
+        const int all = kh_test_step != 0 || kh_display_again || kh_fade_in > 0;
         const int draw_a = all || shown_a.fresh || sum_a != shown_sum[0] || shown_hud.menu || shown_hud.over;
         const int draw_b = all || shown_b.fresh || sum_b != shown_sum[1];
         ++kh_hud_tick;
-        if (!draw_a && !draw_b) {
+        /* Neues 3D kommt nur jedes zweite Bild. Aendert sich dazwischen nur das 2D, wartet es die 1/60 s bis zum naechsten
+         * 3D-Bild: sonst zeichnete der Grafikchip dieselbe Szene zweimal und kaeme in Kaempfen nicht nach. */
+        static int just;
+        const int hold = released || just && (draw_a || draw_b) && !all && shown_a.result.has3d && list != NULL && list->serial == last_list &&
+                         !shown_hud.menu && !shown_hud.over;
+        just = 0;
+        if (hold) {
+            unshown[0] |= shown_a.fresh;
+            unshown[1] |= shown_b.fresh;
+            ++quiet;
+        } else if (!draw_a && !draw_b) {
             ++quiet;
         } else if (kh_gpu_present(&shown_a, &shown_b, &shown_hud, (mode_2d[0].power & 0x8000) != 0, list, io3d, khdays_vram_pages(),
                            khdays_vram_generation, draw_a, draw_b)) {
             kh_display_again = 0;
+            kh_fade_in -= kh_fade_in > 0;
             ++drawn;
+            just = 1;
             lists += list != NULL && list->serial != last_list;
             last_list = list != NULL ? list->serial : 0;
             gpu += kh_gpu_time();
@@ -503,6 +545,10 @@ void khdays_display_vblank(u32 frame)
         const u64 waiting = svcGetSystemTick();
         live_wait(frame); /* haelt die Spieluhr selbst an */
         began += svcGetSystemTick() - waiting;
+    }
+    { /* In einer Gruppe wartet das Feld auf die anderen Spieler, waehrend noch die Karte oben liegt */
+        extern int Session_IsActive(void), khdays_overlay_loaded(int id);
+        if (khdays_overlay_loaded(22) && Session_IsActive()) *(u16 *)(khdays_io_host + 0x304) |= 0x8000;
     }
     khdays_g3d_set_widen(kh_video.wide && (*(const u16 *)(khdays_io_host + 0x304) & 0x8000) ? 1.25f : 1.0f);
     khdays_g3d_vblank(); /* die naechste Liste gehoert zum naechsten Bild */
@@ -531,6 +577,9 @@ void khdays_display_vblank(u32 frame)
             kh_log("KH2-Figuren: %.2f je Bild; je Figur Pose %.2f ms (davon Bewegung %.2f), Abgeben %.2f, Rest %.2f; Kern 2 %.2f ms, "
                    "%lu Ecken, gewartet %.2f", d / n, MS(kh_model_ticks[0]) / d, MS(kh_model_ticks[3]) / d, MS(kh_model_ticks[2]) / d,
                    MS(kh_model_ticks[1]) / d, MS(kh_skin_ticks) / d, (u32)(kh_skin_verts / d), MS(kh_skin_waited) / d);
+            extern unsigned long long kh_sway_ticks;
+            kh_log("Stoff: %.2f ms je Bild", MS(kh_sway_ticks) / n);
+            kh_sway_ticks = 0;
             kh_skin_ticks = kh_skin_waited = 0;
             kh_skin_verts = 0;
             u32 heap, linear;
@@ -538,9 +587,9 @@ void khdays_display_vblank(u32 frame)
             kh_log("Speicher: Heap %lu KB belegt, Grafikspeicher %lu KB frei", heap, linear);
             memset(kh_model_ticks, 0, sizeof(kh_model_ticks));
         }
-        kh_log("Takt: %lu Bilder ausgefallen, 2D %lu mal spaeter, Uhr %lu mal angehalten (%.0f ms), laengster VBlank %.1f ms", kh_vblanks_lost, late, halts,
+        kh_log("Takt: %lu Bilder ausgefallen, 2D %lu mal spaeter (%lu verworfen), Uhr %lu mal angehalten (%.0f ms), laengster VBlank %.1f ms", kh_vblanks_lost, late, torn, halts,
                MS(halted), MS(longest));
-        kh_vblanks_lost = halts = late = 0;
+        kh_vblanks_lost = halts = late = torn = 0;
         halted = longest = 0;
         kh_geometry_ticks = 0;
         kh_geometry_words = 0;

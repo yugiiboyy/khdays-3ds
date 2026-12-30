@@ -1,9 +1,11 @@
 /* Ausgabe ueber den Grafikchip (citro3d): die 3D-Listen aus gfx/g3d.h und die 2D-Ebenen aus fast2d.c. */
+#include <stdlib.h>
 #include <3ds.h>
 #include <citro3d.h>
 #include <math.h>
 #include <string.h>
 #include "gpu.h"
+#include "../build/port/runtime/core/window.h"
 #include "hdtext.h"
 #include "kh3ds.h"
 #include "kh_shbin.h"
@@ -16,7 +18,7 @@ typedef KhVtx Vtx;
 #define MAX_INDICES 65536
 #define QUAD_VERTS 256
 
-KhVideo kh_video = {1, 1, 2};
+KhVideo kh_video = {.wide = 1, .smooth = 1, .figures = 140, .aa = 2};
 static C3D_RenderTarget *target[2]; /* oben, unten */
 static int aa_now; /* 0: 400 Punkte breit; 1: 800; 2: 800 und doppelt so hoch gerechnet */
 static DVLB_s *dvlb;
@@ -36,6 +38,7 @@ typedef struct Entry {
     C3D_Tex tex;
     u32 param, pltt, hash, generation, used;
     int live;
+    u8 odd; /* 1, 2: der linke und rechte, der obere und untere Rand passen nicht aneinander */
 } Entry;
 #define ENTRIES 512
 static Entry entries[ENTRIES];
@@ -281,6 +284,49 @@ static void decode(C3D_Tex *tex, u32 param, const u8 *src, u32 pal_at)
     C3D_TexFlush(tex);
 }
 
+/* Wiederholt sich eine Textur, mischt der Grafikchip an ihrem Rand die Gegenseite dazu. Passt die nicht (Himmel, Schilder), wird
+ * daraus eine feine Linie, die der DS nicht hat: prepare_list haelt solche Raender fest, solange nichts darueber hinausgeht. */
+static void colour_at(const C3D_Tex *tex, u32 x, u32 y, int *c)
+{
+    const u32 at = (y >> 3) * (tex->width & ~7u) * 8 + (x >> 3) * 64 + morton[(y & 7) * 8 + (x & 7)];
+    if (tex->fmt == GPU_RGBA8) {
+        const u32 v = ((const u32 *)tex->data)[at];
+        for (int k = 0; k < 4; ++k) c[k] = (int)(v >> (k * 8) & 255);
+    } else {
+        const u32 v = ((const u16 *)tex->data)[at];
+        for (int k = 0; k < 3; ++k) c[k + 1] = (int)(v >> (1 + k * 5) & 31) << 3;
+        c[0] = (v & 1) ? 255 : 0;
+    }
+}
+
+static u8 edges(const C3D_Tex *tex, u32 param)
+{
+    u8 odd = 0;
+    for (int axis = 0; axis < 2; ++axis) {
+        const u32 last = (axis ? tex->height : tex->width) - 1u, length = axis ? tex->width : tex->height;
+        u32 across = 0, inside = 0;
+        if ((param >> (16 + axis) & 5) != 1) { /* wiederholt, nicht gespiegelt */
+            continue;
+        }
+        for (u32 i = 0; i < length; ++i) {
+            int c[4][4];
+            static const u8 where[4] = {0, 1, 1, 0}; /* Rand und die Zeile daneben, vorn und hinten */
+            for (int k = 0; k < 4; ++k) {
+                const u32 n = k < 2 ? where[k] : last - where[k];
+                colour_at(tex, axis ? i : n, axis ? n : i, c[k]);
+            }
+            for (int k = 0; k < 4; ++k) {
+                across += (u32)abs(c[0][k] - c[3][k]);
+                inside += (u32)(abs(c[0][k] - c[1][k]) + abs(c[3][k] - c[2][k]));
+            }
+        }
+        if (across > inside * 2 && across > length * 12) {
+            odd |= (u8)(1 << axis);
+        }
+    }
+    return odd;
+}
+
 static void drop(Entry *e)
 {
     if (e->live) {
@@ -353,6 +399,7 @@ static C3D_Tex *texture(const KhdaysVramPages *vram, u32 param, u32 pltt, u32 ge
     }
     /* Aendert sich eine Textur, darf der Grafikchip sie nicht mehr lesen: FrameBegin hat auf ihn gewartet. */
     decode(&e->tex, param, scratch, pal_at);
+    e->odd = kh_video.smooth ? edges(&e->tex, param) : 0;
     ++decoded;
     e->hash = hash;
     e->generation = generation;
@@ -402,6 +449,8 @@ static void set_buffer(const void *data)
     BufInfo_Add(b, data, sizeof(Vtx), 3, 0x210);
 }
 
+int kh_fade_in; /* Schritte, bis das Spiel nach einem Film wieder ganz zu sehen ist (video.c) */
+
 /* Flaeche ueber DS-Bildpunkte x0..x1, 0..192, ganz ohne Tiefe. */
 static void quad(float x0, float x1, u32 rgba)
 {
@@ -450,6 +499,7 @@ typedef struct Batch {
     const KhdaysG3dPolygon *poly;
     C3D_Tex *image;
     const KhSkinDraw *mesh; /* eigene Ecken und Nummern (skin.c) */
+    u8 hold; /* Raender festhalten: wie Entry.odd */
 } Batch;
 static Batch batches[2048];
 static int nbatches;
@@ -507,6 +557,7 @@ static void prepare_list(const KhdaysG3dList *list, const u8 *io, const KhdaysVr
             b->poly = p;
             b->mesh = mesh ? kh_skin_get(list->skins, p->first) : NULL;
             b->image = own ? kh_mods_texture(p->replacement) : format ? texture(vram, tex, pltt, generation) : NULL;
+            b->hold = !own && b->image != NULL && !mesh ? ((const Entry *)b->image)->odd : 0;
         }
         if (mesh) {
             b->count = b->mesh->count;
@@ -528,6 +579,11 @@ static void prepare_list(const KhdaysG3dList *list, const u8 *io, const KhdaysVr
             o->rgba[3] = (u8)(alpha << 3 | alpha >> 2);
             o->u = v[k].s * us;
             o->v = 1.0f - v[k].t * vs;
+        }
+        for (int k = 0; b->hold && k < p->count; ++k) {
+            const Vtx *o = &verts[nv + k];
+            if (o->u < -0.004f || o->u > 1.004f) b->hold &= (u8)~1u;
+            if (o->v < -0.004f || o->v > 1.004f) b->hold &= (u8)~2u;
         }
         for (int k = 2; k < p->count; ++k) {
             indices[ni++] = (u16)nv;
@@ -551,7 +607,7 @@ static void prepare_list(const KhdaysG3dList *list, const u8 *io, const KhdaysVr
     }
 }
 
-static void env_3d(u32 mode, int textured, int highlight)
+static void env_3d(u32 mode, int textured, int highlight, int light)
 {
     C3D_TexEnv *env = C3D_GetTexEnv(0);
     int next = 1;
@@ -587,6 +643,21 @@ static void env_3d(u32 mode, int textured, int highlight)
     } else {
         C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
         C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+        if (light > 100) { /* c + k*c*(1-c): dunkle Maentel werden um k heller, helle Haut und weisser Stoff behalten ihre Zeichnung */
+            const u32 k = (u32)(light > 200 ? 100 : light - 100) * 255 / 100;
+            env = C3D_GetTexEnv(1);
+            C3D_TexEnvInit(env);
+            C3D_TexEnvColor(env, 0xff000000u | k << 16 | k << 8 | k);
+            C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+            C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+            env = C3D_GetTexEnv(2);
+            C3D_TexEnvInit(env);
+            C3D_TexEnvBufUpdate(C3D_RGB, GPU_TEV_BUFFER_WRITE_CONFIG(1, 0, 0, 0)); /* Stufe 0 steht ab Stufe 2 bereit */
+            C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_PREVIOUS_BUFFER, GPU_PREVIOUS_BUFFER);
+            C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_ONE_MINUS_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR);
+            C3D_TexEnvFunc(env, C3D_RGB, GPU_MULTIPLY_ADD);
+            next = 3;
+        }
     }
     env_reset(next);
 }
@@ -661,7 +732,7 @@ static void draw_list(const KhdaysG3dList *list, const u8 *io)
         if (mark && !marker) {
             marker = 1;
         }
-        env_3d(mode, b->image != NULL, disp & 2);
+        env_3d(mode, b->image != NULL, disp & 2, b->mesh != NULL ? kh_video.figures : 0);
         cut = cutoff;
         if (kh_video.smooth && b->image != NULL && format != 1 && format != 6 && mode != 1) {
             /* ausgestanzte Texturen: der Rand liegt, wo die gemittelte Deckung die Haelfte ist */
@@ -670,6 +741,12 @@ static void draw_list(const KhdaysG3dList *list, const u8 *io)
         }
         C3D_AlphaTest(true, GPU_GREATER, cut);
         if (b->image != NULL) {
+            if (b->mesh == NULL && b->image->width != 0 && !(b->pltt & 0x80000000u)) {
+                const u32 q = b->tex;
+                C3D_TexSetWrap(b->image,
+                               !(q >> 16 & 1) || (b->hold & 1) ? GPU_CLAMP_TO_EDGE : (q >> 18 & 1) ? GPU_MIRRORED_REPEAT : GPU_REPEAT,
+                               !(q >> 17 & 1) || (b->hold & 2) ? GPU_CLAMP_TO_EDGE : (q >> 19 & 1) ? GPU_MIRRORED_REPEAT : GPU_REPEAT);
+            }
             C3D_TexBind(0, b->image);
         }
         if (mode == 2) {
@@ -901,6 +978,11 @@ static void screen(C3D_RenderTarget *to, int bottom, const KhLayers *l, C3D_Tex 
         env_one(GPU_PRIMARY_COLOR);
         quad(bottom || !kh_video.wide ? 0 : -32, bottom || !kh_video.wide ? 256 : 288, (how == 1 ? 0xffffff00u : 0u) | factor * 255 / 16);
     }
+    if (kh_fade_in > 0) { /* nach einem Film */
+        state_2d(2);
+        env_one(GPU_PRIMARY_COLOR);
+        quad(bottom || !kh_video.wide ? 0 : -32, bottom || !kh_video.wide ? 256 : 288, (u32)(kh_fade_in > 16 ? 16 : kh_fade_in) * 255 / 16);
+    }
     if (bottom) kh_hud_fps();
 }
 
@@ -924,31 +1006,94 @@ static int make_target(int bottom)
 /* Kommt der Grafikchip mit der Kantenglaettung nicht nach, eine Stufe zurueck. missed: Bilder, fuer die er nicht frei war */
 static int missed;
 
-/* playing: man spielt gerade selbst. Dann hoechstens Stufe 1, die Zeit gehoert dem Tempo; Stufe 2 bleibt den Szenen. */
+/* Bei 30 neuen Bildern je Sekunde darf der Grafikchip laenger als 1/60 s brauchen. Damit ein Bild dann nicht mal nach einem, mal
+ * nach zwei Bildwechseln erscheint (das ruckelt), wartet ein frueh fertiges, bis es immer nach zweien dran ist. */
+extern void __real_gfxScreenSwapBuffers(gfxScreen_t screen, bool stereo);
+static volatile int waiting;
+static int pace;
+static volatile u32 begun_at;
+static float usual;
+
+void __wrap_gfxScreenSwapBuffers(gfxScreen_t which, bool stereo)
+{
+    if (which == GFX_TOP && pace && C3D_FrameCounter(0) == begun_at) waiting = 1;
+    else __real_gfxScreenSwapBuffers(which, stereo);
+}
+
+/* 1: das wartende Bild ist jetzt dran, in diesem Bildwechsel nichts Neues zeichnen */
+int kh_gpu_release(void)
+{
+    if (!waiting || (pace && C3D_FrameCounter(0) == begun_at)) return 0;
+    waiting = 0;
+    __real_gfxScreenSwapBuffers(GFX_TOP, false);
+    return 1;
+}
+
+/* vor einem Wechsel der Bildbreite: ein wartendes Bild noch mit der alten zeigen, sonst waere es einen Augenblick gestreckt */
+static void settle_picture(void)
+{
+    pace = 0;
+    if (kh_gpu_release()) gspWaitForVBlank();
+}
+
+static void steady(int on)
+{
+    const float took = C3D_GetDrawingTime();
+    usual += (took - usual) / 16.0f;
+    pace = on && usual > (pace ? 10.5f : 12.0f);
+    begun_at = C3D_FrameCounter(0);
+}
+
+/* playing: man spielt gerade selbst. Im Kampf hoechstens Stufe 1 und schnelles Nachgeben, die Zeit gehoert dem Tempo; Stufe 2
+ * bekommen Szenen und ruhige Raeume, in denen der Grafikchip Luft hat. */
+extern int kh2_battle(void);
 static void watch_speed(int playing)
 {
     static float sum;
-    static int n, calm, patience = 4;
-    const int most = playing && kh_video.aa > 1 ? 1 : kh_video.aa;
+    static int n, calm, patience = 2, settle;
+    static u32 scene;
+    const u32 now = ((const volatile u32 *)KHDAYS_W(0x0204bda8u))[2];
+    const int fight = playing && kh2_battle(), most = fight && kh_video.aa > 1 ? 1 : kh_video.aa;
+    const int soon = fight && aa_now > 0 && n >= 29 && (missed > 5 || sum / (float)n > 23.0f); /* nach einer halben Sekunde */
     int to = aa_now;
+    if (now != scene) { /* neue Szene: mit Stufe 1 anfangen, das Laden nicht mitmessen */
+        scene = now;
+        settle = 60;
+        patience = 2;
+        calm = 0;
+    }
+    if (settle > 0) {
+        --settle;
+        sum = 0;
+        n = missed = 0;
+        if (aa_now <= 1) return;
+        to = 1;
+        goto change;
+    }
     sum += C3D_GetDrawingTime();
-    if (++n < 90 && !(aa_now > most && n >= 10)) {
+    if (++n < 90 && !(aa_now > most && n >= 10) && !soon) {
         return;
     }
-    calm = sum / (float)n < 7.5f && missed == 0 ? calm + 1 : 0;
+    calm = sum / (float)n < (aa_now == 0 ? 9.0f : playing ? 6.5f : 7.5f) && missed == 0 ? calm + 1 : 0;
     if (aa_now > most) {
         to = most;
+    } else if (playing && (soon || missed > 9 || sum / (float)n > (aa_now > 1 ? 15.5f : 22.0f)) && aa_now > 0) { /* im Kampf geht das Tempo vor: jedes zehnte Bild zu spaet ist als Ruckeln zu sehen */
+        --to;
+        patience = patience < 16 ? patience * 2 : patience;
     } else if (missed > 30 && aa_now > (sum / (float)n > 20.0f ? 0 : 1)) { /* 3D kommt nur jedes zweite Bild: so lange darf es dauern */
         --to;
         patience = patience < 64 ? patience * 2 : patience; /* nicht hin und her schalten */
     } else if (calm >= patience && aa_now < most) {
         ++to;
     }
+change:
     if (to != aa_now) {
         calm = 0;
         aa_now = to;
-        kh_log("Grafik: %.1f ms je Bild, %d zu spaet: Kantenglaettung jetzt Stufe %d", sum / (float)n, missed, aa_now);
-        C3D_FrameSync();
+        kh_log("Grafik: %.1f ms je Bild, %d zu spaet: Kantenglaettung jetzt Stufe %d", n ? sum / (float)n : 0.0f, missed, aa_now);
+        C3D_FrameBegin(0);
+        C3D_FrameEnd(0);
+        settle_picture();
         if (!make_target(0) && (aa_now = 0, kh_video.aa = 0, !make_target(0))) {
             kh_fatal("Kein Speicher fuer das Bild");
         }
@@ -966,7 +1111,9 @@ int kh_gpu_present(const KhLayers *a, const KhLayers *b, const KhHud *hud, int a
         return 0;
     }
     gfxSetWide(aa_now >= 1); /* ein Film stellt es ab */
+    steady(hud != NULL && !hud->menu && !hud->over && list != NULL && a->result.has3d);
     title = hud->title;
+    kh_fps_hide = title;
     ++frame_no;
     nquads = 0;
     nbatches = 0;
@@ -994,6 +1141,7 @@ int kh_gpu_present(const KhLayers *a, const KhLayers *b, const KhHud *hud, int a
 static C3D_Tex ask_tex;
 static KhVtx *ask_verts;
 
+u8 kh_ask_tint[3] = {66, 50, 104}; /* gedimmt und violett wie die Pause in KH2; das Speichermenue gruen */
 int kh_gpu_ask_begin(const uint16_t *picture)
 {
     static const u8 order[6] = {0, 1, 2, 2, 1, 3};
@@ -1020,9 +1168,9 @@ int kh_gpu_ask_begin(const uint16_t *picture)
         v->y = down ? 192 : 0;
         v->z = 0;
         v->w = 1;
-        v->rgba[0] = 66; /* gedimmt und violett wie die Pause in KH2 */
-        v->rgba[1] = 50;
-        v->rgba[2] = 104;
+        v->rgba[0] = kh_ask_tint[0];
+        v->rgba[1] = kh_ask_tint[1];
+        v->rgba[2] = kh_ask_tint[2];
         v->rgba[3] = 128;
         v->u = down ? 0 : 240.0f / 256.0f;
         v->v = right ? 1.0f - 400.0f / 512.0f : 1.0f;
@@ -1034,6 +1182,8 @@ int kh_gpu_ask_begin(const uint16_t *picture)
 void kh_gpu_ask(const KhHud *h)
 {
     C3D_FrameBegin(0);
+    pace = 0;
+    kh_gpu_release();
     gfxSetWide(aa_now >= 1);
     C3D_RenderTargetClear(target[0], C3D_CLEAR_ALL, 0x000000ff, 0);
     C3D_FrameDrawOn(target[0]);
@@ -1061,6 +1211,8 @@ const uint16_t *kh_gpu_read(int bottom)
     const void *p;
     C3D_FrameBegin(0); /* wartet, bis das letzte Bild auf dem Schirm liegt */
     C3D_FrameEnd(0);
+    pace = 0;
+    if (kh_gpu_release()) gspWaitForVBlank();
     gfxSetDoubleBuffering(which, false); /* so liefert libctru den gezeigten Puffer */
     p = gfxGetFramebuffer(which, GFX_LEFT, NULL, NULL);
     gfxSetDoubleBuffering(which, true);

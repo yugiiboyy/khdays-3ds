@@ -93,20 +93,22 @@ extern int __real_func_020200b4(const char *s);
 
 int __wrap_func_020200b4(const char *s)
 {
-    static int scene = -2, next;
+    static int scene = -2, next, archive = 4; /* szene.txt: "196" oder "1:45" */
     if (scene == -2 && (s[0] == '4' || s[0] == '5') && s[1] == ':') {
         FILE *f = kh_test_step != 0 ? fopen("sdmc:/3ds/khdays/bilder/szene.txt", "r") : NULL;
         scene = -1;
         if (f != NULL) {
-            if (fscanf(f, "%d", &scene) != 1) scene = -1;
+            char text[24] = "";
+            if (fgets(text, sizeof(text), f) == NULL || (sscanf(text, "%d:%d", &archive, &scene) != 2 && sscanf(text, "%d", &scene) != 1)) scene = -1;
+            if (strchr(text, ':') == NULL) archive = 4, sscanf(text, "%d", &scene);
             fclose(f);
         }
     }
     if (scene >= 0 && next == 0 && (s[0] == '4' || s[0] == '5') && s[1] == ':') {
         next = 1;
-        return 4;
+        return archive;
     } else if (scene >= 0 && next == 1) {
-        kh_log("Testszene: EV_S#%d statt %s", scene, s);
+        kh_log("Testszene: %d:%d statt %s", archive, scene, s);
         next = 2;
         return scene;
     }
@@ -130,7 +132,11 @@ static int test_magic;
 void *__wrap_Ov002_CreatePanelSession(PanelSetup *request)
 {
     static u16 items[3] = {2, 3, 5};
+#ifdef KH_IMMORTAL
+    FILE *f = fopen("sdmc:/3ds/khdays/bilder/magie.txt", "r");
+#else
     FILE *f = kh_test_step != 0 ? fopen("sdmc:/3ds/khdays/bilder/magie.txt", "r") : NULL;
+#endif
     void *step;
     if (f != NULL) {
         fclose(f);
@@ -146,6 +152,10 @@ void *__wrap_Ov002_CreatePanelSession(PanelSetup *request)
 void kh_test_magic(void *actor)
 {
     if (test_magic && ((u8 *)actor)[9] == 0) {
+        static u16 full; /* im Test bleibt Roxas am Leben */
+        u16 *hp = (u16 *)((u8 *)actor + 0x12);
+        if (*hp > full) full = *hp;
+        *hp = full;
         u16 *mask = (u16 *)((u8 *)actor + 0x2288);
         mask[0] = mask[0] != 0 ? mask[0] : 1;
         *(u32 *)(mask + 4) |= 0x2d;
@@ -204,4 +214,19 @@ int __wrap_FS_OpenFile(void *file, const char *path)
         }
     }
     return __real_FS_OpenFile(file, path);
+}
+
+/* Test voller Kaempfe (EXTRA=-DKH_CROWD_TEST=<n>): jeder Gegner der Mission wird n-mal angelegt. */
+extern void __real_Ov002_CreateActorFromMarker(int source, int row);
+void __wrap_Ov002_CreateActorFromMarker(int source, int row)
+{
+#ifdef KH_CROWD_TEST
+    static int made;
+    for (int i = 1; i < KH_CROWD_TEST; ++i) {
+        ++made;
+        __real_Ov002_CreateActorFromMarker(source, row);
+    }
+    kh_log("Test: %d Gegner mehr (Zeile %d)", made, row);
+#endif
+    __real_Ov002_CreateActorFromMarker(source, row);
 }

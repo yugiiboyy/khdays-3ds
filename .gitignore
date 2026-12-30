@@ -28,3 +28,14 @@ __pycache__/
 *.mkv
 *.usm
 *.wav
+symbol/
+*.cgfx
+*.bnr
+*.pcm
+*.raw
+*.mp3
+*.pkl
+*.gif
+*.jpg
+# Ausnahme: die Screenshots der README
+!docs/bilder/*.png

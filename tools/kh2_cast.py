@@ -6,6 +6,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kh2img import Kh2  # noqa: E402
 import kh2_pairs, skel  # noqa: E402
 
+# Ellbogen und Haende genau dort, wo Days sie hat: Gegenstaende der Szenen (Axels Eis) haben eine eigene Bahn dorthin
+HANDS = ("e_axe_hb",)
+
 # KH2-Modell -> (Teile, die wegfallen: Waffen, die Days selbst zeichnet; Massstab oder None: nach der Hoehe des Halses; Namen in Days)
 CAST = {
     # Gegner
@@ -21,7 +24,8 @@ CAST = {
     "N_CM040": ((3,), 1, "e_vex_hb r_vex_lb vexen vexen_h"),
     "N_CM020": ((3,), 1, "e_lex_hb r_lex_lb lexaeus lexaeus_h"),
     "N_CM030": ((), 1, "e_zex_hb r_zex_lb zexion zexion_h"),
-    "B_EX160": (range(10, 15), 1, "e_sai_hb r_sai_hb saix saix_h 016"),
+    # 6 und 7: das zweite Gesicht der Raserei, KH2 zeigt immer nur eines der beiden
+    "B_EX160": ((6, 7, *range(10, 15)), 1, "e_sai_hb r_sai_hb saix saix_h 016"),
     "B_EX110": ((3, 4), 1, "e_axe_hb r_axe_hb axel axel_h"),
     "B_EX120": ((3, 6), 1, "e_dem_hb r_dem_lb demyx demyx_h"),
     "B_EX150": (range(4, 9), 1, "e_lux_hb r_lux_lb luxord luxord_h"),
@@ -129,6 +133,8 @@ def bones(mdlx, nodes, scale, who):
         if hand and pair(hand[0], "hand", s):
             limbs.append(f"ik kh2_{arm[1][0]} kh2_{arm[2][0]} kh2_{hand[0]}")
             aligned.append(f"align kh2_{hand[0]} hand")
+            if who.split()[-1] in HANDS:
+                aligned += [f"place kh2_{arm[2][0]}", f"place kh2_{hand[0]}"]
     if scale is None:
         n = node("neck") or node("upper", "L")
         k = j["neck"][0][0] if node("neck") else j["Larm"][1][0]
@@ -138,6 +144,8 @@ def bones(mdlx, nodes, scale, who):
         head.append(f"scale {scale}")
     if who.split()[-1] in KEEP:
         head.append("keep " + KEEP[who.split()[-1]])
+    if who.split()[0] == "B_EX160": # Saix: seine Haare haengen in der Kapuze, die Spitzen kaemen darunter wieder heraus
+        aligned.append("hide kh2_179 kh2_180 kh2_216 kh2_217 kh2_221 kh2_222 kh2_275 kh2_276 kh2_280 kh2_281")
     return "\n".join(head + lines + limbs + aligned) + "\n"
 
 

@@ -24,12 +24,14 @@ extern int kh_kh2_hud;     /* hud.c */
 extern int kh_show_fps;     /* display.c */
 extern int kh_shadows;      /* mods.c */
 extern int kh_subtitles;   /* video.c */
-extern int kh_combo_more, kh_roxas_speed, kh_reversal, kh_soft_moves; /* kh2_combat.c */
+extern int kh_save_points, kh_two_blades;
+extern int kh_climb; /* savepoint.c */
+extern int kh_cloth; /* sway.cpp */
+extern int kh_combo_more, kh_run_speed, kh_fight_speed, kh_reversal, kh_soft_moves; /* kh2_combat.c */
 extern int kh_hd_videos;   /* video.c */
 
 extern int kh_picture_on;
 static FILE *log_file;
-static int quit;
 
 /* Das Protokoll wird gesammelt und von einem eigenen Thread geschrieben: jeder Zugriff auf die SD-Karte haelt sonst das
  * Spiel an. Bei Fehlern und am Ende schreibt der Aufrufer selbst. */
@@ -61,8 +63,8 @@ void kh_log_flush(void)
 static void log_writer(void *unused)
 {
     (void)unused;
-    for (;;) {
-        svcSleepThread(500000000);
+    while (!kh_leaving) {
+        for (int i = 0; i < 10 && !kh_leaving; ++i) svcSleepThread(50000000);
         if (waiting_size != 0) {
             kh_log_flush();
         }
@@ -117,7 +119,7 @@ static void wait_and_exit(void)
         gfxSwapBuffers();
         gspWaitForVBlank();
     }
-    exit(1);
+    kh_leave_hard();
 }
 
 void kh_fatal(const char *format, ...)
@@ -173,18 +175,17 @@ static void on_exception(ERRF_ExceptionInfo *info, CpuRegisters *r)
 
 void kh_port_exit(int code) { kh_fatal("Ein uebernommener Teil hat angehalten (Code %d), Grund: letzte Zeile in log.txt", code); }
 
-void kh_quit(void) { quit = 1; }
-int kh_app_running(void) { return aptMainLoop() && !quit; }
 
 /* Nur zum Messen: unterbricht den Hauptfaden jede Millisekunde, damit der Emulator dessen Register sichert. */
 static void profile_tick(void *unused)
 {
     (void)unused;
-    for (;;) {
+    while (!kh_leaving) {
         svcSleepThread(1000000);
     }
 }
 
+extern int kh_camera_angle; /* camera.c */
 /* sdmc:/3ds/khdays/optionen.txt; fehlt sie, wird sie mit den Vorgaben angelegt. */
 static void read_options(void)
 {
@@ -193,8 +194,15 @@ static void read_options(void)
         {"breitbild", &kh_video.wide, 1, "3D ueber den ganzen oberen Bildschirm (1 an, 0 aus)"},
         {"weiche_texturen", &kh_video.smooth, 1, "Texturen weichzeichnen (1 an, 0 aus)"},
         {"kantenglaettung", &kh_video.aa, 2, "0 aus, 1 doppelte Breite, 2 auch doppelte Hoehe (nur bei freier Leistung)"},
+        {"figuren_licht", &kh_video.figures, 200, "Helligkeit der KH2-Figuren in Prozent (100 bis 200)"},
+        {"kamera_winkel", &kh_camera_angle, 60, "Bildwinkel beim Spielen in Grad, 60 = wie auf dem DS (40 bis 60)"},
         {"kh2_kampf", &kh_kh2_combat, 1, "Kampf nach Art von Kingdom Hearts II (1 an, 0 aus)"},
-        {"roxas_tempo", &kh_roxas_speed, 200, "Tempo von Roxas in Prozent, Laufen und Schlaege (100 bis 200)"},
+        {"lauf_tempo", &kh_run_speed, 200, "Lauftempo von Roxas in Prozent, 100 = wie in KH2 (100 bis 200)"},
+        {"kampf_tempo", &kh_fight_speed, 200, "Tempo von Schlaegen und Rolle in Prozent, 100 = wie auf dem DS (100 bis 200)"},
+        {"klettern", &kh_climb, 1, "Roxas haelt sich an Kanten fest und klettert hoch (1 an, 0 aus)"},
+        {"speicherpunkt", &kh_save_points, 1, "Portale am Boden heilen und bieten das Speichern an (1 an, 0 aus)"},
+        {"stoff", &kh_cloth, 1, "Maentel und Schluesselanhaenger schwingen mit (1 an, 0 aus)"},
+        {"zwei_schwerter", &kh_two_blades, 1, "Roxas kaempft von Anfang an mit zwei Schluesselschwertern (1 an, 0 nur wo Days es vorsieht)"},
         {"stellungsspiel", &kh_reversal, 2, "Reaktionskommando Stellungsspiel: 0 aus, 1 nur Daemmerlinge wie in KH2, 2 alle Gegner"},
         {"weiche_bewegungen", &kh_soft_moves, 1, "Weiche Uebergaenge zwischen Roxas' Bewegungen (1 an, 0 aus)"},
         {"kombo_laenge", &kh_combo_more, 3, "Schlaege mehr je Kombo (0 bis 3)"},
@@ -242,6 +250,8 @@ int main(void)
     read_options();
     LightLock_Init(&text_lock);
     LightLock_Init(&file_lock);
+    remove("sdmc:/3ds/khdays/log_vorher.txt"); /* das Protokoll des vorigen Starts bleibt fuer die Fehlersuche */
+    rename("sdmc:/3ds/khdays/log.txt", "sdmc:/3ds/khdays/log_vorher.txt");
     log_file = fopen("sdmc:/3ds/khdays/log.txt", "w");
     atexit(kh_log_flush);
     if (log_file != NULL) {
@@ -265,16 +275,17 @@ int main(void)
     khdays_io_reset();
     khdays_threads_init();
     kh_sound_init();
+    kh_leave_init();
     if (access("sdmc:/3ds/khdays/profil.txt", F_OK) == 0) { /* run_profile.ps1 */
         s32 priority = 0x30;
         svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-        threadCreate(profile_tick, NULL, 0x1000, priority - 5, -2, true);
+        kh_thread("Messung", profile_tick, NULL, 0x1000, priority - 5, -2);
         kh_log("Profil: Taktgeber laeuft");
     }
     {
         s32 priority = 0x30;
         svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-        log_thread = threadCreate(log_writer, NULL, 0x2000, priority + 1, -2, true) != NULL;
+        log_thread = kh_thread("Protokoll", log_writer, NULL, 0x2000, priority + 1, -2) != NULL;
     }
     game = khdays_context_create(kh_run_game, NULL);
     if (game == NULL) {

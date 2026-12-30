@@ -158,32 +158,9 @@ void khdays_sound_sequence_requested(void) {}
 void khdays_sound_stream_requested(int n) { (void)n; }
 void khdays_sound_sequence_started(int p, int kind, int number, int entry, u32 tag) { (void)p; (void)kind; (void)number; (void)entry; (void)tag; }
 void khdays_sound_wave_archive_loaded(int n, const void *address) { (void)n; (void)address; }
-void khdays_sound_stream_prepared(int player, int number, int channels, const u8 *channel, u32 ring, u32 ring_bytes,
-                                  const void *header, u32 file_at, int in_memory, u32 top, u32 bottom, u32 start, int mono)
-{
-    (void)player; (void)number; (void)channels; (void)channel; (void)ring; (void)ring_bytes; (void)header;
-    (void)file_at; (void)in_memory; (void)top; (void)bottom; (void)start; (void)mono;
-}
+/* khdays_sound_stream_prepared: sound.c */
 
-/* --- Funk: kein Mehrspieler --- */
-void khdays_net_accept(unsigned int aid, int accepted) { (void)aid; (void)accepted; }
-int khdays_net_begin(void) { return 0; }
-void khdays_net_end(void) {}
-void khdays_net_entry(int open) { (void)open; }
-int khdays_net_host(unsigned int g, const void *info, unsigned int size, unsigned int max) { (void)g; (void)info; (void)size; (void)max; return 0; }
-void khdays_net_id(unsigned char *id) { memset(id, 0, 6); }
-int khdays_net_join(const unsigned char *id, const void *ssid, unsigned int size) { (void)id; (void)ssid; (void)size; return 0; }
-void khdays_net_join_records(unsigned int port, unsigned int up_to) { (void)port; (void)up_to; }
-void khdays_net_leave(void) {}
-int khdays_net_link_level(void) { return 0; }
-int khdays_net_next(KhdaysNetEvent *e, void *data, unsigned int room, unsigned int frame) { (void)e; (void)data; (void)room; (void)frame; return 0; }
-void khdays_net_owe(const KhdaysNetOwed *owed) { (void)owed; }
-int khdays_net_owed_count(void) { return 0; }
-int khdays_net_pending(void) { return 0; }
-void khdays_net_scan(unsigned int g, int on) { (void)g; (void)on; }
-int khdays_net_send(unsigned int d, unsigned int port, const void *data, unsigned int size) { (void)d; (void)port; (void)data; (void)size; return 0; }
-int khdays_net_take_owed(KhdaysNetOwed *owed) { (void)owed; return 0; }
-void khdays_net_trace(const char *what, unsigned int a, unsigned int b) { (void)what; (void)a; (void)b; }
+/* --- Funk: runtime/net/net_session.c ueber net3ds.c --- */
 
 /* --- Zusaetze des PC-Ports, hier ohne Wirkung --- */
 void khdays_shadow_camera(const int32_t p[16], const int32_t c[12]) { (void)p; (void)c; }

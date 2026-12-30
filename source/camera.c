@@ -130,9 +130,25 @@ int khdays_controls_walk_share(unsigned node)
  * KH2: R visiert mit einem Druck an und loest wieder, ZR und ZL wechseln das Ziel; die Kamera dreht nur der C-Stick.
  * Days verlangt zwei Druecke auf R binnen 9 Bildern und setzt mit R und L zugleich die Kamera zurueck. */
 extern unsigned short gPadHeld, gPadPressed;
+extern void *Ov002_Camera_UpdateFollow(void), *Ov002_TickLockedCamera(void);
 extern u8 data_0204be04;
 
 typedef void *(*CameraStep)(void);
+
+/* Bildwinkel beim Spielen: die 60 Grad des DS sind auf dem breiten Bild 88 Grad quer, Boden und Waende ziehen sich am Rand auseinander.
+ * Gilt nur fuer die Kamera hinter Roxas; Skripte und Zwischenszenen bekommen den ihren zurueck. */
+int kh_camera_angle = 52;
+
+static void set_angle(void *next)
+{
+    extern char *NNSi_FndGetCurrentRootHeap(void);
+    u32 *const projection = (u32 *)NNSi_FndGetCurrentRootHeap(); /* beginnt mit sin und cos des halben Winkels (Projection_LoadDefaults) */
+    /* NULL: die Kamera macht im naechsten Bild so weiter */
+    const int ours = kh_kh2_camera && (next == NULL || next == (void *)Ov002_Camera_UpdateFollow || next == (void *)Ov002_TickLockedCamera);
+    const float half = (float)(ours && kh_camera_angle >= 40 ? kh_camera_angle : 60) * 0.5f * 0.0174532925f;
+    projection[0] = (u32)(sinf(half) * 4096.0f + 0.5f);
+    projection[1] = (u32)(cosf(half) * 4096.0f + 0.5f);
+}
 
 static void *without_shoulders(CameraStep step)
 {
@@ -146,6 +162,7 @@ static void *without_shoulders(CameraStep step)
     next = step();
     gPadHeld = held;
     gPadPressed = pressed;
+    set_angle(next);
     return next;
 }
 
@@ -209,4 +226,15 @@ int __wrap_Ov022_ReadSelectionInput(void)
         }
     }
     return result;
+}
+
+/* Steuerung "Typ B" und die Kommandoliste nur mit X gehoeren zur DS-Belegung: Typ B schaltet die Kamera nach KH2 samt C-Stick ab.
+ * Spielstaende vom DS bringen beides mit; mit kh2_kamera gilt fuer jeden Spielstand dieselbe Steuerung. Gespeichert bleibt, was darin steht. */
+int __wrap_GameState_GetField(int at, int bits)
+{
+    extern int __real_GameState_GetField(int at, int bits);
+    if (kh_kh2_camera && bits == 1 && (at == 0x37c4 || at == 0x37c6)) {
+        return 0;
+    }
+    return __real_GameState_GetField(at, bits);
 }

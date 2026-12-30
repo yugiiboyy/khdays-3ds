@@ -5,7 +5,7 @@
   python tools/play.py stop                       genau diesen Emulator beenden
 Schritte: Taste (4 Bilder druecken, 12 warten), Taste:dauer, A+up:20, w:warten, t:x,y (Beruehrung), n*(…) wiederholt."""
 import glob, os, re, subprocess, sys, time
-APP = os.environ.get("AZAHAR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../azahar")).replace("\\", "/") + "/" + ("app2/azahar" if os.environ.get("ZWEI") else "app/azahar-windows-msvc-2127.1.1") # ZWEI=1: die zweite Kopie
+APP = os.environ.get("AZAHAR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../azahar")).replace("\\", "/") + "/" + {"": "app/azahar-windows-msvc-2127.1.1", "3": "app3/azahar"}.get(os.environ.get("ZWEI", ""), "app2/azahar") # ZWEI=1: die zweite Kopie, ZWEI=3: die dritte
 SD = APP + "/user/sdmc/3ds/khdays"; B = SD + "/bilder"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PID = HERE + "/build/live" + os.environ.get("ZWEI", "") + ".pid"
 KEYS = dict(ZL=1 << 14, ZR=1 << 15, A=1, B=2, select=4, start=8, right=16, left=32, up=64, down=128, R=256, L=512, X=1024, Y=2048,
@@ -39,6 +39,9 @@ if cmd == "start":
 elif cmd == "stop":
     pid = int(open(PID).read())
     if running(pid): subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+    for _ in range(100): # unter Last dauert das Beenden: erst dann darf der naechste Start kommen
+        if not running(pid): break
+        time.sleep(0.1)
     print("beendet")
 elif cmd == "do":
     text = sys.argv[2]
@@ -58,5 +61,5 @@ elif cmd == "do":
     for _ in range(100): # der Emulator liest die Datei zwischendurch
         try: os.replace(B + "/befehl.tmp", B + "/befehl.txt"); break
         except PermissionError: time.sleep(0.01)
-    print("Bild", wait(number, 50)); log(4)
+    print("Bild", wait(number, int(os.environ.get("GEDULD", 50)))); log(4)
     subprocess.run([sys.executable, HERE + "/tools/show_frames.py", HERE + "/build/" + (sys.argv[4] if len(sys.argv) > 4 else "live") + ".png", str(shots + 1)])

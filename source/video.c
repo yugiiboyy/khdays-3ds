@@ -15,10 +15,17 @@ extern unsigned __real_Ov024_TickStreamSlots(void);
 extern void *NNSi_FndGetCurrentRootHeap(void);
 extern char *data_ov024_02093a20[2]; /* START gedrueckt, Spieler */
 extern void kh_clock_skip(u64 ticks);
+extern u64 kh_away_ticks; /* hinter dem HOME-Menue, hat leave.c der Uhr schon abgezogen */
 extern int kh_app_running(void);
 extern u32 kh_test_step;
 int kh_hd_videos = 1, kh_subtitles = 1;
 static int movie_over;
+#ifdef KH_FADE_TEST /* Test: Blenden auch im Schrittbetrieb */
+#define FADES 1
+#else
+#define FADES (kh_test_step == 0)
+#endif
+
 extern int kh_ask_skip(void); /* ask.c */
 extern u32 kh_input_held(void), kh_input_extra;
 extern int kh_input_films, kh_display_again;
@@ -290,7 +297,7 @@ static struct {
     u32 queued;            /* Tonbloecke eingereiht */
     volatile u32 due;      /* faelliges Filmbild */
     u32 dropped, bad;
-    u64 decode_ticks, start;
+    u64 decode_ticks, start, heard, quiet; /* so weit ist der Ton, und seit wann */
 } v;
 
 static u32 due_now(void)
@@ -302,6 +309,17 @@ static u32 due_now(void)
             left += v.waves[i].status == NDSP_WBUF_QUEUED || v.waves[i].status == NDSP_WBUF_PLAYING;
         }
         samples = (u64)(v.queued - left) * SAMPLES + (left != 0 ? ndspChnGetSamplePos(1) : 0);
+#ifdef KH_FILM_STALL /* Test: der letzte Tonblock wird nie fertig */
+        if (v.ended && samples > (u64)(v.queued - 1) * SAMPLES) samples = (u64)(v.queued - 1) * SAMPLES;
+#endif
+        /* Meldet der Tonprozessor den letzten Block nicht als fertig, steht diese Uhr kurz vor dem letzten Bild still und der
+         * Film bliebe schwarz stehen: ist alles gelesen, laeuft sie dann ohne ihn weiter */
+        if (samples != v.heard) {
+            v.heard = samples;
+            v.quiet = svcGetSystemTick();
+        } else if (v.ended && svcGetSystemTick() - v.quiet > SYSCLOCK_ARM11 / 10) {
+            samples += (svcGetSystemTick() - v.quiet) * v.head[6] / SYSCLOCK_ARM11;
+        }
         return (u32)(samples * v.head[4] / ((u64)v.head[6] * v.head[5]));
     }
     return (u32)((svcGetSystemTick() - v.start) * v.head[4] / ((u64)SYSCLOCK_ARM11 * v.head[5]));
@@ -398,8 +416,73 @@ static void draw_subtitles(u16 *screen, u32 frame)
     }
 }
 
+/* --- Blenden: Film und Spiel gehen weich ineinander ueber --- */
+enum { INTO = 14, FADE_IN = 9, FADE_OUT = 16 }; /* VBlanks; Bilder des Films (30 je Sekunde) */
+extern const u16 *kh_gpu_read(int bottom);
+extern int kh_picture_on;
+extern int kh_fade_in; /* gpu.c: danach blendet das Spiel auf */
+
+/* RGB565 auf level/32 abdunkeln, zwei Punkte zugleich */
+static void dim(u16 *to, const u16 *from, int pixels, u32 level)
+{
+    const u32 *a = (const u32 *)from;
+    u32 *b = (u32 *)to;
+    for (int i = 0; i < pixels / 2; ++i) {
+        const u32 p = a[i], q = p >> 16;
+        const u32 low = (((p & 0xf81fu) * level >> 5) & 0xf81fu) | (((p & 0x07e0u) * level >> 5) & 0x07e0u);
+        const u32 high = (((q & 0xf81fu) * level >> 5) & 0xf81fu) | (((q & 0x07e0u) * level >> 5) & 0x07e0u);
+        b[i] = low | high << 16;
+    }
+}
+
+/* Das letzte Bild des Spiels blendet auf beiden Schirmen ab */
+extern void kh_film_dump(const u16 *picture, u32 frame);
+static void game_out(void)
+{
+    static u16 top[240 * 400], bottom[240 * 320];
+    extern int GetMasterBrightnessMain(void);
+    if (!kh_picture_on || !FADES || GetMasterBrightnessMain() != 0) return; /* schon dunkel: ein altes Bild wuerde aufblitzen */
+    memcpy(top, kh_gpu_read(0), sizeof(top));
+    memcpy(bottom, kh_gpu_read(1), sizeof(bottom));
+    for (int n = 1; n <= INTO && kh_app_running(); ++n) {
+        const u32 level = 32u - 32u * (u32)n / INTO;
+        gfxSetWide(false);
+        dim((u16 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), top, 240 * 400, level);
+        dim((u16 *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL), bottom, 240 * 320, level);
+#ifdef KH_FADE_TEST
+        kh_film_dump((u16 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), 80000u + (u32)n);
+#endif
+        gfxFlushBuffers();
+        gfxSwapBuffersGpu();
+        gspWaitForVBlank();
+    }
+}
+
+static void loud(float level)
+{
+    float mix[12] = {level, level};
+    if (v.sound != NULL) ndspChnSetMix(1, mix);
+}
+
+/* Beim Ueberspringen: das letzte Filmbild und sein Ton klingen aus */
+static void film_out(const u16 *picture, u32 level)
+{
+    static u16 keep[240 * 400];
+    memcpy(keep, picture, sizeof(keep));
+    if (v.sound != NULL) ndspChnSetPaused(1, false);
+    for (int n = 1; n <= INTO && kh_app_running(); ++n) {
+        const u32 now = level * (u32)(INTO - n) / INTO;
+        dim((u16 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), keep, 240 * 400, now);
+        loud((float)now / 32.0f);
+        gfxFlushBuffers();
+        gfxScreenSwapBuffers(GFX_TOP, false);
+        gspWaitForVBlank();
+    }
+}
+
 static void black(void)
 {
+    if (kh_picture_on) kh_gpu_read(0); /* wartet: das letzte Spielbild kaeme sonst mit falscher Breite */
     for (int n = 0; n < 2; ++n) {
         gfxSetWide(false);
         memset(gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), 0, 240 * 400 * 2);
@@ -422,13 +505,43 @@ void kh_film_dump(const u16 *picture, u32 frame)
     }
 }
 
+/* Beim Beenden mitten im Film: der Leser darf nicht weiterlaufen */
+static Thread reading;
+void kh_video_stop(void)
+{
+    v.stop = 1;
+    if (reading != NULL) threadJoin(reading, 2000000000ull);
+    reading = NULL;
+}
+
 int kh_video_last;
+
+/* Bild, nach dem ein Film nur noch schwarz und stumm ist (tools/film_ends.py), sonst alle */
+static u32 last_picture(const char *path, u32 pictures)
+{
+    static const struct { const char *name; u32 pictures, end; } ends[] = {
+#if __has_include("../build/film_ends.inc") /* erst da, wenn die Videos umgewandelt sind */
+#include "../build/film_ends.inc"
+#endif
+        {NULL, 0, 0}};
+    const char *name = strrchr(path, '/');
+    name = name != NULL ? name + 1 : path;
+    for (int i = 0; ends[i].name != NULL; ++i) {
+        const size_t n = strlen(ends[i].name);
+        if (strncmp(name, ends[i].name, n) == 0 && name[n] == '.' && ends[i].pictures == pictures) return ends[i].end;
+    }
+    return 0xffffffffu;
+}
 
 int kh_video_play(const char *path)
 {
-    const u64 began = svcGetSystemTick();
+    const u64 began = svcGetSystemTick(), away = kh_away_ticks;
+    u64 away_seen = away;
     u32 shown = 0, most = kh_test_step != 0 ? 200 : 0xffffffffu, repeats = 0, last = 0;
-    float mix[12] = {1.0f, 1.0f};
+    float mix[12] = {0.0f, 0.0f}; /* der Ton blendet mit dem Bild auf */
+    u32 end, bright = 32;
+    const u16 *shown_picture = NULL;
+    static u16 held_picture[240 * 400];
     s32 priority = 0x30;
     Thread t = NULL;
     int ok;
@@ -438,6 +551,7 @@ int kh_video_play(const char *path)
     setvbuf(v.f, NULL, _IOFBF, 0x20000);
     ok = fread(v.head, 4, 8, v.f) == 8 && memcmp(v.head, "KHV1", 4) == 0 && v.head[1] == W && v.head[2] == H && v.head[4] != 0 &&
          v.head[5] != 0 && v.head[6] != 0 && v.head[7] == BLOCK;
+    if (ok && kh_test_step == 0) most = last_picture(path, v.head[3]);
     v.chunk = malloc(MOST);
     ok = ok && v.chunk != NULL;
     for (int i = 0; i < AHEAD; ++i) {
@@ -464,13 +578,28 @@ int kh_video_play(const char *path)
             ndspChnSetFormat(1, NDSP_FORMAT_STEREO_PCM16);
             ndspChnSetMix(1, mix);
         }
+        game_out();
         black();
         v.start = svcGetSystemTick();
         svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
         t = threadCreate(reader, NULL, 0x4000, priority + 1, -2, false);
+        reading = t;
         ok = t != NULL;
     }
+    end = most < v.head[3] ? most : v.head[3];
+    u64 moved = svcGetSystemTick(); /* seit wann dasselbe Bild steht */
+    int freed = 0;
+#ifdef KH_FILM_STALL
+    end = most = v.head[3];
+#endif
     while (ok && kh_app_running()) {
+        if (kh_away_ticks != away_seen) { /* zurueck aus dem HOME-Menue: der Film geht dort weiter, wo er stand */
+            v.start += kh_away_ticks - away_seen;
+            if (v.quiet != 0) v.quiet += kh_away_ticks - away_seen;
+            away_seen = kh_away_ticks;
+            moved = svcGetSystemTick();
+            gfxScreenSwapBuffers(GFX_BOTTOM, false);
+        }
         const u32 due = v.due = due_now();
         kh_input_scan();
         if (kh_input_films) ++kh_input_extra;
@@ -479,25 +608,54 @@ int kh_video_play(const char *path)
             int skip;
             if (v.sound != NULL) ndspChnSetPaused(1, true);
             skip = kh_ask_skip();
-            if (skip) break;
+            if (skip) {
+                if (shown_picture != NULL && FADES) film_out(shown_picture, bright);
+                break;
+            }
             if (v.sound != NULL) ndspChnSetPaused(1, false);
             v.start += svcGetSystemTick() - paused;
+            if (v.quiet != 0) v.quiet += svcGetSystemTick() - paused;
+            moved = svcGetSystemTick();
+            away_seen = kh_away_ticks;
             continue;
         }
         if (due >= most) break;
+        if (!freed && v.sound != NULL && svcGetSystemTick() - moved > SYSCLOCK_ARM11) { /* haengt der Ton mittendrin: neu ansetzen */
+            freed = 1;
+            ndspChnWaveBufClear(1);
+            kh_log("Film: Ton haengt bei Bild %lu, neu angesetzt", last);
+        }
+        if (svcGetSystemTick() - moved > 4ull * SYSCLOCK_ARM11) { /* darf nicht vorkommen; nie schwarz stehen bleiben */
+            kh_log("Film haengt bei Bild %lu von %lu, es geht weiter", last, v.head[3]);
+            break;
+        }
         while (v.made - v.shown > 1 && v.number[(v.shown + 1) % AHEAD] <= due) ++v.shown;
         if (v.made != v.shown && v.number[v.shown % AHEAD] <= due) {
             const u32 n = v.number[v.shown % AHEAD];
             const u16 *picture = v.pictures[v.shown % AHEAD];
             gfxSetWide(false); /* die Filme sind 400 Punkte breit */
             u16 *const screen = (u16 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
-            memcpy(screen, picture, 240 * 400 * 2);
-            draw_subtitles(screen, n);
+            memcpy(held_picture, picture, sizeof(held_picture));
+            shown_picture = held_picture;
+            bright = 32;
+            if (FADES) {
+                if (n < FADE_IN) bright = 32u * (n + 1) / FADE_IN;
+                if (n < end && end - n <= FADE_OUT) {
+                    const u32 out = 32u * (end - n - 1) / FADE_OUT;
+                    bright = out < bright ? out : bright;
+                }
+            }
+            loud((float)bright / 32.0f);
+            draw_subtitles(held_picture, n);
+            if (bright < 32) dim(screen, held_picture, 240 * 400, bright);
+            else memcpy(screen, held_picture, 240 * 400 * 2);
             gfxFlushBuffers();
             gfxScreenSwapBuffers(GFX_TOP, false);
-            if (kh_test_step != 0 && n / 60 != last / 60) kh_film_dump(screen, n);
+            if (kh_test_step != 0 && (n / 60 != last / 60 || bright < 32)) kh_film_dump(screen, n);
             repeats += n > last + 1 ? n - last - 1 : 0;
             last = n;
+            moved = svcGetSystemTick();
+            freed = 0;
             ++shown;
             __dmb();
             ++v.shown;
@@ -508,6 +666,7 @@ int kh_video_play(const char *path)
     }
     v.stop = 1;
     if (t != NULL) {
+        reading = NULL;
         threadJoin(t, U64_MAX);
         threadFree(t);
         kh_log("Film zu Ende: %lu Bilder gezeigt, %lu ausgefallen, %lu unlesbar, %.1f ms je Bild, %.1f s", shown, repeats, v.bad,
@@ -526,9 +685,10 @@ int kh_video_play(const char *path)
     free(subs.file);
     memset(&subs, 0, sizeof(subs));
     fclose(v.f);
-    kh_clock_skip(svcGetSystemTick() - began);
+    kh_clock_skip(svcGetSystemTick() - began - (kh_away_ticks - away));
     kh_display_again = 1;
     kh_sound_hold(0);
+    if (ok && FADES) kh_fade_in = 16;
     return ok;
 }
 
@@ -569,7 +729,7 @@ unsigned __wrap_Ov024_TickStreamSlots(void)
         if ((*(u16 *)(scene + 2) & 4) == 0) {
             answered = 0;
         } else if (!answered) { /* die Abblende kann schon einen Schritt weiter sein */
-            const u64 paused = svcGetSystemTick();
+            const u64 paused = svcGetSystemTick(), before = kh_away_ticks;
             int skip;
             kh_sound_hold(1);
             skip = kh_ask_skip();
@@ -579,7 +739,7 @@ unsigned __wrap_Ov024_TickStreamSlots(void)
                 if (data_ov024_02093a20[1] == scene) data_ov024_02093a20[0] = NULL;
             }
             answered = skip;
-            kh_clock_skip(svcGetSystemTick() - paused);
+            kh_clock_skip(svcGetSystemTick() - paused - (kh_away_ticks - before));
             kh_sound_hold(0);
         }
     }

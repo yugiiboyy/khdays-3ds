@@ -10,7 +10,7 @@ export TMPDIR := $(TMPD)
 ARCH   := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -mword-relocations
 CFLAGS := $(ARCH) -D__3DS__ -O2 -std=gnu11 -fno-strict-aliasing -fwrapv -include compat/hal_compat.h -Icompat/win -Ibuild -Ibuild/port -I$(CTRU)/include $(EXTRA)
 
-CXXFLAGS := $(ARCH) -D__3DS__ -O2 -std=gnu++20 -fno-math-errno -fno-trapping-math -fno-strict-aliasing -fwrapv -w -include compat/mods_compat.hpp -Icompat/win -Ibuild -Ibuild/port -I../khdays-port/assets/include -I$(CTRU)/include
+CXXFLAGS := $(ARCH) -D__3DS__ -O2 -std=gnu++20 -fno-math-errno -fno-trapping-math -fno-strict-aliasing -fwrapv -w -include compat/mods_compat.hpp -Icompat/win -Ibuild -Ibuild/port -I../khdays-port/assets/include -I$(CTRU)/include $(EXTRA)
 ASSETS := kh2_bar kh2_map kh2_mdlx kh2_motion mesh animation filesystem dds message
 
 OWN  := $(patsubst source/%,build/rt/%.o,$(wildcard source/*.c source/*.cpp source/*.s)) $(ASSETS:%=build/rt/assets/%.o)
@@ -33,7 +33,7 @@ build/rt/mods.c.o build/rt/main.c.o: source/mods.h
 build/rt/skin.c.o build/rt/mods.c.o build/rt/gpu.c.o build/rt/port/gfx/g3d_geometry.c.o: source/skin.h
 build/rt/skin.c.o: source/gpu.h
 build/rt/skin.c.o: CFLAGS += -O3 -ffast-math
-$(filter build/rt/port/runtime/mods/%,$(PORTO)): source/skin.h source/read_whole.h build/port/runtime/mods/model_parts.h build/port/gfx/g3d.h
+$(filter build/rt/port/runtime/mods/%,$(PORTO)): source/skin.h source/read_whole.h $(wildcard build/port/runtime/mods/*.h build/port/runtime/mods/secondary/*.h) build/port/gfx/g3d.h
 build/rt/gpu.c.o build/rt/display.c.o build/rt/port/gfx/g3d_geometry.c.o: build/port/gfx/g3d.h
 build/rt/scenes.c.o: build/scenes.inc
 build/rt/display.c.o: source/gpu.h source/fast2d.h
@@ -42,7 +42,7 @@ build/rt/fast2d.c.o: CFLAGS += -O3
 
 build/rt/%.c.o: source/%.c source/kh3ds.h source/window.h
 	@$(CC) $(CFLAGS) -Wall -c $< -o $@
-build/rt/%.cpp.o: source/%.cpp
+build/rt/%.cpp.o: source/%.cpp $(wildcard build/port/runtime/mods/*.h)
 	@$(CC) $(CXXFLAGS) -c $< -o $@
 build/rt/assets/%.o: ../khdays-port/assets/src/%.cpp
 	@$(CC) $(CXXFLAGS) -c $< -o $@

@@ -10,6 +10,7 @@
 #include "../build/port/runtime/core/window.h"
 #include "../build/port/sound/snd7_native.h"
 #include "kh3ds.h"
+#include "streams.h"
 
 #define CYCLES 1024u /* je Ausgabewert, wie auf dem DS: 32728 Hz */
 #define RATE 32728.498f
@@ -218,6 +219,24 @@ static void advance_locked(u64 cycle)
 }
 
 static int on_hold;
+static volatile int away; /* das HOME-Menue liegt davor */
+
+/* Rechnet der Tonthread gerade, legt das Spiel seine Befehle hier ab, statt auf ihn zu warten (bis zu 1 ms je Befehl).
+ * Nur das Spiel schreibt; gelesen wird mit gehaltenem Schloss, die Reihenfolge bleibt. */
+static struct { u32 data, err; } words[256];
+static volatile u32 word_in, word_out;
+static u32 put_off;
+
+static void words_locked(void)
+{
+    while (word_out != word_in) {
+        const u32 n = word_out % 256;
+        __dmb();
+        driver->word(words[n].data, words[n].err);
+        __dmb();
+        ++word_out;
+    }
+}
 
 /* Die Uhr des Tons: die wirkliche Zeit. Die Uhr des Spiels haelt an, wenn ein Bild zu lange dauert; die Musik soll das nicht.
  * Im Testbetrieb laeuft er mit dem Spiel. Nur mit gehaltenem Schloss. */
@@ -229,7 +248,7 @@ static u64 sound_now(void)
         sum = game;
     } else if (kh_fast || kh_test_step != 0) {
         sum += game > last_game ? game - last_game : 0;
-    } else if (!on_hold) {
+    } else if (!on_hold && !away) {
         sum += real - last_real;
     }
     last_real = real;
@@ -245,26 +264,35 @@ void kh_sound_hold(int on)
     LightLock_Unlock(&lock);
 }
 
+void kh_sound_away(int on)
+{
+    LightLock_Lock(&lock);
+    sound_now();
+    away = on;
+    LightLock_Unlock(&lock);
+}
+
 static void sound_thread(void *unused)
 {
     u32 rounds = 0;
     u64 since = svcGetSystemTick();
     (void)unused;
-    for (;;) {
+    while (!kh_leaving) {
         u64 began;
         svcSleepThread(4000000);
         began = svcGetSystemTick();
         LightLock_Lock(&lock);
-        if (driver != NULL && !on_hold) {
+        if (driver != NULL && !on_hold && !away) {
             advance_locked(sound_now());
         }
+        if (driver != NULL) words_locked();
         LightLock_Unlock(&lock);
         busy_ticks += svcGetSystemTick() - began;
         if (++rounds == 5000) {
             const u64 now = svcGetSystemTick();
-            kh_log("Ton: %.1f %% eines Kerns, %lu Bloecke verworfen, %lu Luecken, Spitze %lu, %lu Werte begrenzt", 100.0 * (double)busy_ticks / (double)(now - since),
-                   lost, gaps, peak, limited);
-            rounds = lost = peak = gaps = limited = 0;
+            kh_log("Ton: %.1f %% eines Kerns, %lu Bloecke verworfen, %lu Luecken, Spitze %lu, %lu Werte begrenzt, %lu Befehle ohne Warten, %lu mal Musik zu spaet", 100.0 * (double)busy_ticks / (double)(now - since),
+                   lost, gaps, peak, limited, put_off, kh_streams_late());
+            rounds = lost = peak = gaps = limited = put_off = 0;
             busy_ticks = 0;
             since = now;
         }
@@ -277,7 +305,19 @@ int khdays_sound_bridge_word(u32 data, u32 err)
     if (driver == NULL) {
         return 0;
     }
-    LightLock_Lock(&lock);
+    if (kh_fast || kh_test_step != 0 || word_in - word_out >= 256) {
+        LightLock_Lock(&lock);
+    } else if (LightLock_TryLock(&lock) != 0) {
+        const u32 n = word_in % 256;
+        words[n].data = data;
+        words[n].err = err;
+        __dmb();
+        ++word_in;
+        ++put_off;
+        take_replies();
+        return 1;
+    }
+    words_locked();
     now = sound_now();
     if (now > driver_time + BEHIND) { /* sonst gilt der Befehl hoechstens 8 ms frueher */
         advance_locked(now);
@@ -301,6 +341,9 @@ void khdays_sound_bridge_event(u64 cycle)
         if (cycle > driver_time + BEHIND && driver->next_event() <= cycle) {
             advance_locked(cycle);
         }
+        LightLock_Unlock(&lock);
+    } else if (word_in != word_out && LightLock_TryLock(&lock) == 0) {
+        words_locked();
         LightLock_Unlock(&lock);
     }
     take_replies();
@@ -332,6 +375,7 @@ static int start_driver(void)
     const u64 now = sound_now();
     khdays_sound_hw_reset(&hw, sample_memory);
     khdays_sound_hw_write(&hw, 0x104, 2, 0x200);
+    hw.source = kh_streams_source();
     next_sample = driver_time = hw.clock = now;
     reply_out = reply_in;
     driver = &khdays_snd7_native;
@@ -345,12 +389,26 @@ void kh_sound_reset(void)
 {
     if (driver != NULL) {
         LightLock_Lock(&lock);
+        word_out = word_in;
         start_driver();
         LightLock_Unlock(&lock);
     }
 }
 
 int kh_sound_output(void) { return output; }
+
+/* Das Spiel hat eine Musik bereitgelegt: ihre Kanaele spielen ab jetzt aus der Datei, nicht aus dem Ring des Spiels */
+void khdays_sound_stream_prepared(int player, int number, int channels, const u8 *channel, u32 ring, u32 ring_bytes,
+                                  const void *head, u32 file_at, int in_memory, u32 top, u32 bottom, u32 start_sample, int mono)
+{
+    int ok;
+    if (driver == NULL) return;
+    LightLock_Lock(&lock);
+    ok = kh_streams_prepared(player, channels, channel, ring, ring_bytes, head, file_at, in_memory, top, bottom, start_sample, mono);
+    hw.source = kh_streams_source();
+    LightLock_Unlock(&lock);
+    kh_log("Musik: Stueck %d auf Spieler %d, %d Kanaele%s", number, player, channels, ok ? "" : ", aus dem Ring des Spiels");
+}
 
 void kh_sound_init(void)
 {
@@ -389,7 +447,7 @@ void kh_sound_init(void)
     }
     svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
     for (int i = 0; i < 3 && t == NULL; ++i) {
-        t = threadCreate(sound_thread, NULL, 0x8000, priority - 3, cores[i], true);
+        t = kh_thread("Ton", sound_thread, NULL, 0x8000, priority - 3, cores[i]);
     }
     kh_log("Ton: Treiber laeuft%s%s", output ? ", Ausgabe ueber ndsp" : "", t == NULL ? ", aber kein Thread" : "");
 }

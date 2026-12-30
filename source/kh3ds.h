@@ -14,4 +14,10 @@ void kh_sound_reset(void);
 void kh_sound_hold(int on);        /* der Ton des Spiels steht (HD-Video) */
 int kh_sound_output(void);         /* ndsp laeuft */
 void kh_run_game(void *reset); /* start.c */
+/* leave.c */
+extern volatile int kh_leaving;
+struct Thread_tag *kh_thread(const char *name, void (*run)(void *), void *wake, unsigned stack, int priority, int core); /* wake: LightEvent */
+void kh_leave_init(void);
+void kh_leave(void) __attribute__((noreturn));
+void kh_leave_hard(void) __attribute__((noreturn));
 #endif

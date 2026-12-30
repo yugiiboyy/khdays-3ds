@@ -2,7 +2,7 @@
 Ein Rohbild: oben 240x400, unten 240x320 Punkte RGB565, gedreht wie im Bildspeicher des 3DS."""
 import glob, os, struct, sys, zlib
 import array
-src = os.environ.get("AZAHAR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../azahar")).replace("\\", "/") + "/" + ("app2/azahar" if os.environ.get("ZWEI") else "app/azahar-windows-msvc-2127.1.1") + "/user/sdmc/3ds/khdays/bilder"
+src = os.environ.get("AZAHAR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../azahar")).replace("\\", "/") + "/" + {"": "app/azahar-windows-msvc-2127.1.1", "3": "app3/azahar"}.get(os.environ.get("ZWEI", ""), "app2/azahar") + "/user/sdmc/3ds/khdays/bilder"
 files = sorted(glob.glob(src + "/*.raw")); n = int(sys.argv[2]) if len(sys.argv) > 2 else 12
 if len(sys.argv) > 3: files = [f for f in files if int(os.path.basename(f)[:-4]) >= int(sys.argv[3])]
 files = [f for f in files if os.path.getsize(f) == 240 * 720 * 2]

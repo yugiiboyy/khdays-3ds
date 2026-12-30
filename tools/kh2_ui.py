@@ -5,7 +5,7 @@ je Folge u16 Kennung, Bilder, Ruecksprung, 0; je Bild s16 dx, dy, u16 Flaechen, 
 und vier Ecken f32 x, y, u, v, u8 rgba (128 = 1).
 Dahinter 256 Vorschuebe der KH2-Schrift in Vierteln (Bild 6, Zellen von 32 x 32) und die Zeilen von root_de.s als Latin-1: Zahl, dann je
 u8 Laenge und Text."""
-import struct, sys
+import os, struct, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "khdays-port/tools"))
@@ -13,10 +13,12 @@ from decompress_data import decompress_nitro  # noqa: E402
 from kh2_seq import U, Image, Seq, bar, part  # noqa: E402
 from kh2img import Kh2  # noqa: E402
 
-COMMAND = [2, 3, 10, 11, 17, 23, 24, 30, 37, 39, 40, 41, 42, 43, 48, 49, 51, 57, 58, 60, 53, 54, 56, 61, 62, 64] + list(range(89, 99))
+FACE_WIDE = 1.57  # Bild 170 x 256, gezeigt mit 37 x 83
+COMMAND = [2, 3, 10, 11, 17, 23, 24, 30, 37, 39, 40, 41, 42, 43, 48, 49, 51, 57, 58, 60, 53, 54, 56, 61, 62, 64, 65, 66] + list(range(89, 99))
 GAUGE = [113, 114, 115, 117, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 132, 133, 134, 135, 137]
 CAMP = [13, 22, 28, 40, 47, 93, 108, 134, 132] + list(range(51, 71))
 PAUSE = [6, 7, 8, 11, 12]
+SAVE = [0, 2, 8, 12, 20, 22] + list(range(28, 49)) + [68, 71, 74, 83, 85, 86, 87]  # Speichermenue
 WORDS = ["KONTERSCHLAG", "KEHRTWENDE", "DUELL", "X"]
 
 
@@ -123,7 +125,12 @@ def lines(d):
     return out
 
 
-def frames(seq, n, tex, origin=(0, 0)):
+def widen(at, factor=1.3):
+    """Die Leiste der Mod ist fuer 16:9 schmal gezeichnet (Ring 68 x 88): wieder rund, von `at` aus"""
+    return lambda x: at + (x - at) * factor
+
+
+def frames(seq, n, tex, origin=(0, 0), wide=None):
     count, restart, loop, out = seq.frames(n), seq.clips[n][4], seq.clips[n][2], []
     for f in range(count):
         qs = seq.quads(n, f)
@@ -134,11 +141,15 @@ def frames(seq, n, tex, origin=(0, 0)):
             qs = [(e, q) for e, q in qs if not (q[0][3] == 0 and q[0][2] == 111)]  # ohne "COMBO!"
             icon = next(q for _, q in seq.quads(66, 0) if 213 <= q[0][2] < 215)
             qs = [(e, [(*a[:2], *b[2:4], a[4]) for a, b in zip(q, icon)] if 213 <= q[0][2] < 215 and q[0][3] > 150 else q) for e, q in qs]
+        if tex == 7:  # die englischen Woerter; hud.c schreibt die deutschen
+            qs = [(e, q) for e, q in qs if not (n == 22 and q[0][2:4] == (1, 53) or n in (68, 74) and q[0][2] == 117)]
+        if tex == 0 and n == 66:  # Zeile der Kurzbefehle: die Taste schreibt hud.c davor
+            qs = [(e, q) for e, q in qs if not 213 <= q[0][2] < 215]
         b = struct.pack("<2h2H", round(dx * 16), round(dy * 16), len(qs), 0)
         for blend, q in qs:
             b += bytes((blend, tex, 0, 0))
             for x, y, u, v, c in q:
-                b += struct.pack("<4f4B", x - origin[0], y - origin[1], u, v, *c)
+                b += struct.pack("<4f4B", wide(x - origin[0]) if wide else x - origin[0], y - origin[1], u, v, *c)
         out.append(b)
     if all(b == out[0] for b in out):
         out, restart = out[:1], 0
@@ -148,6 +159,9 @@ def frames(seq, n, tex, origin=(0, 0)):
 def main():
     k = Kh2(sys.argv[1])
     field, command, face = k.get("field2d/jp/zz0field.2dd"), k.get("field2d/jp/zz0command.2dd"), k.get("obj/P_EX110.a.fm")
+    if os.environ.get("NMC"):  # Leiste und Portraet aus der eigenen Kopie von "Nobody May Cry" (KH2FM.NEW.ISO)
+        mod = Kh2(os.environ["NMC"])
+        field, face = mod.get("field2d/jp/zz0field.2dd"), mod.get("obj/P_EX100.a.fm")
     camp = k.get("menu/fm/camp.2ld")
     z, lay = part(camp, 29, "camp"), part(camp, 28, "camp")
     words = Words(k.get("msg/jp/fontinfo.bar"), k.get("msg/jp/fontimage.bar"))
@@ -158,12 +172,19 @@ def main():
     pause = k.get("menu/fm/pause.2ld")
     z, plan = part(pause, 29, "paus"), part(pause, 28, "paus")
     images += [letters, Image(z[U("<I", z, 16)[0]:])]
+    wide = Path(sys.argv[3], "original/menu/gr/save.2ld")  # die PC-Fassung hat den Rahmen fuer breite Bildschirme
+    save = wide.read_bytes() if wide.exists() else k.get("menu/fm/save.2ld")
+    z, slots = part(save, 29, "save"), part(save, 28, "save")
+    images.append(Image(z[U("<I", z, 16)[0]:]))
+    sv = Seq(slots, slots.find(b"SEQD"))
     c, g, f, m = Seq(part(command, 25, "comw")), Seq(part(field, 25, "gaug")), Seq(part(face, 25, "face")), Seq(lay, lay.rfind(b"SEQD"))
     p = Seq(plan, plan.rfind(b"SEQD"))
     clips = [(0x100 + n, frames(c, n, 0)) for n in COMMAND]
-    clips += [(0x200 + n, frames(g, n, 1, (455, 355) if n >= 132 else (0, 0))) for n in GAUGE]
-    clips += [(0x300 + n, frames(f, n, 2)) for n in range(4)]
+    clips += [(0x200 + n, frames(g, n, 1, (455, 355) if n >= 132 else (0, 0),
+                              widen({117: -40, 123: -44}.get(n, 0), 1.37 if n in (124, 125, 127, 129) else 1.3) if os.environ.get("NMC") and n not in (114, 120, 132) else None)) for n in GAUGE]
+    clips += [(0x300 + n, frames(f, n, 2, (0, 0), widen(0, FACE_WIDE) if os.environ.get("NMC") else None)) for n in range(4)]
     clips += [(0x500 + n, frames(m, n, 4)) for n in CAMP] + [(0x600 + n, frames(p, n, 6)) for n in PAUSE]
+    clips += [(0x700 + n, frames(sv, n, 7)) for n in SAVE]
     for r, w in enumerate(words.size):
         q = bytes((0, 3, 0, 0)) + b"".join(struct.pack("<4f4B", x, y, x, r * 26 + y, 128, 128, 128, 128) for x, y in ((0, 0), (w, 0), (0, 26), (w, 26)))
         clips.append((0x400 + r, struct.pack("<3H", 1, 0, 0) + struct.pack("<2h2H", w * 16, 0, 1, 0) + q))

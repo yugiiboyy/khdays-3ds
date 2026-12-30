@@ -8,17 +8,20 @@ Alles im Ordner dieses Repos, in einer Bash mit `C:/devkitPro/msys2/usr/bin` im 
 
 1. `python tools/prepare3ds.py` (ca. 8 Minuten): bereitet den Spielcode auf, Ergebnis in `build/gen`. `--fix` wendet nur die eigenen Regeln auf ein vorhandenes Ergebnis an.
 2. `python tools/port_sources.py`: übernimmt die Teile aus `khdays-port` nach `build/port`.
+   Danach einmal `python tools/scene_table.py <days.nds> build/scenes.inc`: Erkennungstabelle der Zwischenszenen aus dem eigenen ROM, ohne sie baut Schritt 4 nicht.
 3. `make -f game.mk -k -j10 -Otarget` (ca. 25 Minuten): übersetzt den Spielcode.
 4. `make -f runtime.mk -j4`: übersetzt die 3DS-Laufzeit.
 5. `sh link.sh`: linkt und baut `build/khdays.3dsx`.
 
 `sh build_run.sh` erledigt die Schritte 3 bis 5 für geänderte Dateien und hält beim ersten Fehler an.
 
+Optional als CIA: `MAKEROM=<Pfad zu makerom> sh cia.sh` baut `build/khdays.cia`. Eigenes Symbol (`symbol/symbol.png`, 48 x 48) und Banner (`symbol/banner.bnr`) liegen nicht im Repo; ohne sie nimmt der Bau das Standardsymbol und kein Banner. `tools/banner.py`, `banner_model.py` und `banner3d.py` bauen ein Banner aus eigenen Bildern.
+
 ## KH2-Dateien
 
 `python tools/kh2_pack.py <eigene KH2-FM-ISO> <SD>/3ds/khdays/kh2` holt Figuren und Bewegungen aus der ISO. Fehlt der Ordner, zeigt das Spiel seine eigenen Figuren. `--stoff` legt Stoffeinstellungen dazu, das ist ungetestet.
 
-`python tools/kh2_ui.py <KH2-FM-ISO> <days.nds> <SD>/3ds/khdays/kh2` holt Menüteile und Schrift nach `kh2/ui.bin`.
+Weitere Umwandler, Aufruf jeweils in der ersten Zeile der Datei: `kh2_ui.py` (Menüteile und Schrift), `kh2_tones.py` (Menüklänge), `kh_faces.py` (Köpfe für die Lebensleiste), `kh2_mouths.py` (Mundbewegungen), `voices.py` (Stimmen der Tagebuchseiten), `film_ends.py` (schwarze Enden der Videos kürzen, danach neu bauen).
 
 ## Aufbau
 
@@ -29,10 +32,15 @@ Alles im Ordner dieses Repos, in einer Bash mit `C:/devkitPro/msys2/usr/bin` im 
 | `source/sound.c` | Soundtreiber und Mischer |
 | `source/kh2_combat.c` | Kampf nach Art von KH2; hängt sich per `--wrap` (`link.sh`) an Spielfunktionen. `#define KH2_TRACE` vor dem ersten `#include` protokolliert Zustände und Treffer |
 | `source/hud.c` | Menüs und Anzeigen aus KH2 (`kh2/ui.bin`) |
+| `source/ask.c`, `slots.h`, `saves.c`, `savepoint.c` | Speichermenü, Rückfragen, Portale als Speicherpunkte |
+| `source/climb.c`, `sway.cpp` | Klettern an Kanten; schwingende Mäntel und Anhänger |
+| `source/streams.c`, `tones.c`, `voice.c` | Musik von der Karte, Menüklänge, Stimmen |
+| `source/net3ds.c` | Mehrspieler über den lokalen Funk (UDS) |
+| `source/leave.c` | HOME-Menü, Zuklappen und geordnetes Beenden |
 | `source/scenes.c`, `video.c` | HD-Szenen und Filme aus dem Ordner `video` |
 | `source/camera.c` | KH2-Kamera und stufenloses Laufen (Rechnung: `runtime/camera` aus khdays-port) |
 | `source/mods.c`, `mods_glue.cpp`, `alloc.cpp` | Anbindung der KH2-Figuren (`runtime/mods` aus khdays-port) und ihr Speicher |
-| `source/services.c` | Dienste und Platzhalter; Funk und PC-Extras sind ohne Funktion |
+| `source/services.c` | Dienste und Platzhalter; PC-Extras sind ohne Funktion |
 | `tools/prepare3ds.py` | Aufbereitung des Spielcodes (nutzt `prepare.py` aus khdays-port, MIT) |
 | `tools/fix_relocs.py` | nach dem Linken: feste DS-Adressen vor `3dsxtool` schützen |
 | `tools/check_access.py` | sucht im Programm Zugriffe auf unverschobene DS-Adressen |
@@ -46,8 +54,8 @@ DS-Adresse + 0x08000000, also Haupt-RAM bei 0x0A000000, Register bei 0x0C000000,
 ## Auf der Konsole
 
 - Programm: `sdmc:/3ds/khdays/khdays.3dsx`, eigenes ROM: `sdmc:/3ds/khdays/days.nds`
-- Einstellungen: `sdmc:/3ds/khdays/optionen.txt` (breitbild, weiche_texturen, kantenglaettung, kh2_kampf, kombo_laenge, kh2_anzeige, kh2_kamera, kh2_modelle, hd_szenen, hd_videos), wird beim ersten Start angelegt
-- Protokoll: `sdmc:/3ds/khdays/log.txt`
+- Einstellungen: `sdmc:/3ds/khdays/optionen.txt` wird beim ersten Start angelegt und erklärt jeden Schalter
+- Protokoll: `sdmc:/3ds/khdays/log.txt`, das vom vorigen Start: `log_vorher.txt`
 - Beenden: L+R+START
 - Absturzadresse zuordnen: `arm-none-eabi-addr2line -f -e build/khdays.elf <pc>`
 

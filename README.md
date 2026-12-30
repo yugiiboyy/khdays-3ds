@@ -2,25 +2,38 @@
 
 An unofficial, experimental native port of the DS game *Kingdom Hearts 358/2 Days* (EU version) to the **New Nintendo 3DS / New 2DS XL**, with optional combat, camera and menu changes in the style of *Kingdom Hearts II Final Mix*.
 
-> **This repository contains source code only.** No ROM, no models, no textures, no music, no videos, no fonts, no keys and no ready-made builds. You need your own legally obtained copies of the games. Please do not ask for game files or builds in the issues.
+> **This repository contains source code and a few screenshots only.** No ROM, no models, no textures, no music, no videos, no fonts, no keys and no ready-made builds. You need your own legally obtained copies of the games. Please do not ask for game files or builds in the issues.
 
-*Deutsch: Inoffizieller, experimenteller Port für den New 3DS. Hier liegt nur Quellcode, keine Spieldateien. Aufbau und Bauanleitung: [docs/AUFBAU.md](docs/AUFBAU.md).*
+*Deutsch: Inoffizieller, experimenteller Port für den New 3DS. Hier liegen nur Quellcode und ein paar Screenshots, keine Spieldateien. Aufbau und Bauanleitung: [docs/AUFBAU.md](docs/AUFBAU.md).*
 
 ## Status
 
-Work in progress. It boots and plays on a real New 3DS. Most checks so far were done in the Azahar emulator, and not every mission, world or enemy has been tested. Expect slowdowns, graphics errors and crashes. Back up your saves.
+Version 21 (30 December 2026). It runs on a real New 3DS, both as a homebrew program and as an installed title, including the HOME menu. Many checks were done only in the Azahar emulator, and not every mission, world or enemy has been tested. Local multiplayer has only been tested between two emulators. Slowdowns and errors are still possible. Back up your saves.
+
+## Screenshots
+
+Taken in the Azahar emulator with version 21. Models, menus and font are converted from the author's own game copies and are **not** part of this repository.
+
+| | |
+| --- | --- |
+| ![Fight with a reaction command](docs/bilder/kampf-1.png) | ![Combo against Dusks](docs/bilder/kampf-2.png) |
+| ![The Grey Area](docs/bilder/schloss.png) | ![Main menu](docs/bilder/menue.png) |
+| ![Mission in Twilight Town](docs/bilder/twilight-town.png) | ![Shadows in a cutscene](docs/bilder/schattenlurche.png) |
 
 ## What it does
 
 - Runs the game natively: 3D on the 3DS GPU, 2D on a second CPU core, 800 pixel wide output on the top screen
-- Optional KH2-style combat for Roxas: buffered inputs, dodge roll, guard, reaction commands, air recovery, adjustable speed
+- Optional KH2-style combat for Roxas: buffered inputs, dodge roll, guard, reaction commands, air recovery, ledge climbing, adjustable speed
+- Portals in missions heal and work as save points; one save menu everywhere
+- Coats and keychains that swing, moving shadows, softer transitions between motions
+- Mission Mode over the local wireless of the 3DS (experimental)
 - Optional KH2-style camera, target lock and D-pad command menu
 - Can use character models, motions, menus and font converted from **your own** KH2 Final Mix copy
 - Can play HD cutscenes with subtitles and an HD title screen converted from **your own** PC copy of HD 1.5+2.5
 - Asks before skipping a cutscene, small FPS counter on the touch screen
 - All of it can be switched off in `optionen.txt`
 
-Not included: multiplayer, old 3DS support, Drive Forms. Enemies behave as in Days.
+Not included: Download Play, old 3DS support, Drive Forms. Enemies behave as in Days.
 
 ## What you need
 

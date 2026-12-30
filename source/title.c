@@ -42,7 +42,7 @@ static int load(void)
         return 0;
     }
     for (int s = 0; s < 2; ++s) {
-        C3D_TexSetFilter(&tex[s], GPU_LINEAR, GPU_LINEAR);
+        C3D_TexSetFilter(&tex[s], s ? GPU_NEAREST : GPU_LINEAR, s ? GPU_NEAREST : GPU_LINEAR); /* unten genau ein Punkt je Bildpunkt */
         C3D_TexFlush(&tex[s]);
         for (int k = 0; k < 6; ++k) {
             const int right = order[k] & 1, down = order[k] >> 1;

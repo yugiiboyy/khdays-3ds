@@ -17,11 +17,12 @@ hal/*.c
 gpu/gpu2d.c gpu/gpu3d.c gpu/vram_map.c gpu/texdecode.c
 gfx/g3d_geometry.c gfx/g3d_interp.c
 runtime/core/arm7.c runtime/core/boot.c runtime/core/card.c runtime/core/io_regs.c
-sound/channels.c sound/snd7_*.c
+sound/channels.c sound/stream_reader.c sound/snd7_*.c
 runtime/core/pxi.c runtime/core/threads.c runtime/core/vram.c runtime/core/origin.c
 runtime/mods/model*.cpp runtime/mods/names.cpp runtime/mods/face.cpp runtime/mods/room_animation.cpp
 runtime/mods/secondary/*.cpp
 runtime/camera/*.c runtime/input/analog.c
+runtime/net/net_session.c runtime/core/sha1.c
 """.split()
 
 AFFINE = """inline Mat mul(const Mat &a, const Mat &b)
@@ -130,7 +131,7 @@ bool make_room(u32 now, bool force = false)
     while (force || !kh_mods_space()) {
         auto old = models.end();
         for (auto i = models.begin(); i != models.end(); ++i)
-            if (i->second && now - uses[i->second.get()].seen > 180U && i->second->name.rfind("ba/ch/ro/", 0) != 0 &&
+            if (i->second && now - uses[i->second.get()].seen > 180U && i->second->name.rfind("ba/ch/ro/", 0) != 0 && i->second->name.rfind("ba/ch/r2/", 0) != 0 &&
                 (old == models.end() || now - uses[i->second.get()].seen > now - uses[old->second.get()].seen))
                 old = i;
         if (old == models.end())
@@ -245,7 +246,9 @@ static bool skinned(const Mesh &mesh, uint32_t attr, uint32_t tex, const Mesh::P
         return false;
     const float uv[4] = {1.0F / picture.w, offset[0] / picture.w, -1.0F / picture.h, 1.0F - offset[1] / picture.h};
     skin.push_back(unskinned);
-    const int done = khdays_g3d_mod_skin(mesh.kh_skin, skin.front().data(), static_cast<int>(skin.size()), proj, &material, attr,
+    float upright[16];
+    kh_upright(proj, skin.front(), upright);
+    const int done = khdays_g3d_mod_skin(mesh.kh_skin, skin.front().data(), static_cast<int>(skin.size()), upright, &material, attr,
                                          tex, picture.replacement, uv,
                                          picture.translucent || mesh.vertex_alpha == VertexAlpha::blended, ymin, ymax);
     skin.pop_back();
@@ -278,6 +281,28 @@ static bool in_view(const Model &m, const Mat &proj, float &ymin, float &ymax)
 }
 
 '''
+SEAT = '''// 3DS: sitzt die Figur? Ein Oberschenkel zeigt mehr als 50 Grad vom Lot der Figur weg.
+static bool kh_seated(const Model &m, const Mat &root)
+{
+    const auto at = [&](int j) {
+        const auto i = static_cast<std::size_t>(j);
+        const Mat w = mul(skin[i], m.kh2_rest.size() == m.joints.size() ? m.kh2_rest[i] : inverse(m.joints[i].inverse_bind));
+        return std::array<float, 3>{w[12], w[13], w[14]};
+    };
+    for (std::size_t side = 0; side < 4; side += 2) {
+        const int thigh = m.kh_legs[side], calf = m.kh_legs[side + 1];
+        if (thigh < 0 || calf < 0)
+            return false;
+        const auto a = at(thigh), b = at(calf);
+        const std::array<float, 3> d{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const float down = -(d[0] * root[4] + d[1] * root[5] + d[2] * root[6]);
+        if (down < 0.643F * length(d) * length({root[4], root[5], root[6]}))
+            return true;
+    }
+    return false;
+}
+
+'''
 AGAIN = '''// 3DS: ferne oder unsichtbare Gegner bewegen sich nur bei jeder zweiten 3D-Liste neu; dazwischen traegt ihr Platz die
 // letzte Haltung weiter. Figuren mit Umhang oder Waffe (Roxas, die Organisation) rechnen immer.
 struct KhKept {
@@ -287,8 +312,26 @@ struct KhKept {
     const void *model = nullptr;
     u32 vblank = 0;
     int age = 0;
+    u32 turn = 0; // im Gedraenge rechnen die Figuren abwechselnd
 };
 static std::map<const void *, KhKept> kh_kept;
+static u32 kh_turns, kh_picture_at, kh_picture;
+static int kh_here, kh_crowd; // Figuren in dieser und in der vorigen 3D-Liste
+
+static void kh_count(void)
+{
+#ifdef KH_NO_CROWD
+    return;
+#endif
+    const u32 now = kh_skin_round();
+    if (now != kh_picture_at) {
+        kh_picture_at = now;
+        ++kh_picture;
+        kh_crowd = kh_here;
+        kh_here = 0;
+    }
+    ++kh_here;
+}
 static bool in_view(const Model &m, const Mat &proj, float &ymin, float &ymax);
 
 static bool kh_may_keep(const Model &m)
@@ -313,8 +356,12 @@ static bool kh_again(const Model &m, const Mat &root, const Mat &proj)
         skin[j] = mul(by, k.skin[j]);
     float top, low;
     const float away = root[12] * root[12] + root[13] * root[13] + root[14] * root[14];
-    if (in_view(m, proj, top, low) && (k.age >= 1 || away < 7.0F * 7.0F))
-        return false;
+    if (in_view(m, proj, top, low)) {
+        const bool full = kh_crowd >= 4; // ab vier Figuren auch die nahen Gegner
+        const float near = full ? 2.5F : 7.0F;
+        if (k.age >= 1 || away < near * near || (full && ((kh_picture ^ k.turn) & 1U) != 0U))
+            return false;
+    }
     ++k.age;
     auto &results = node_results[drawn_object];
     results = k.results;
@@ -332,6 +379,8 @@ static void kh_keep(const Model &m, const Mat &root)
     if (kh_kept.size() > 24U)
         std::erase_if(kh_kept, [&](const auto &e) { return now - e.second.vblank > 60U; });
     KhKept &k = kh_kept[drawn_object];
+    if (k.model == nullptr)
+        k.turn = kh_turns++;
     k.back = inverse(root);
     k.skin = skin;
     k.results = node_results[drawn_object];
@@ -526,11 +575,74 @@ static int moved_only(const u8 *next)
 }
 
 """
-SOFT = """        constexpr float kSoft = 6.0F;
+OWN_SOURCE = """        if (!more_skeleton.empty()) {
+            const auto from = read(file.parent_path() / u8(more_skeleton));
+            auto source = std::make_shared<kh2::MotionSkeleton>(kh2::read_motion_skeleton(from.data(), from.size()));
+            std::vector<int> source_of(own->joints.size(), -1);
+            for (const auto &[t, s] : more_bones)
+                source_of.at(static_cast<std::size_t>(t)) = s;
+            model.kh_more.push_back({more_from, more_to, source, std::make_shared<kh2::Retarget>(*source, *own, source_of, limbs)});
+#ifdef KH_STRIKES /* wann je Bewegung die Klinge am schnellsten ist (Bilder zu 1/30 s) */
+            for (std::size_t s = more_from; s < more_to && s < motions->slots(); ++s) {
+                const kh2::Motion *motion = motions->motion(s);
+                if (motion == nullptr)
+                    continue;
+                kh2::MotionPlayer player(*source);
+                std::string text;
+                std::array<std::array<float, 3>, 2> last{};
+                for (int f = 0; f <= 90; ++f) {
+                    player.evaluate(*motion, static_cast<float>(f) * 2.0F, kIdentity, nullptr);
+                    int v[2];
+                    for (int h = 0; h < 2; ++h) {
+                        const Mat &g = player.joints().at(static_cast<std::size_t>((h ? 192 : 100)));
+                        const std::array<float, 3> tip{g[12], g[13], g[14]};
+                        v[h] = static_cast<int>(std::hypot(tip[0] - last[h][0], tip[1] - last[h][1], tip[2] - last[h][2]));
+                        last[h] = tip;
+                    }
+                    if (f > 0)
+                        text += std::to_string(v[0]) + "/" + std::to_string(v[1]) + " ";
+                }
+                khdays_log("Schlag %zu: %s", s - more_from, text.c_str());
+            }
+#endif
+        }
+        if (!own_skeleton.empty()) {
+            const auto from = read(file.parent_path() / u8(own_skeleton));
+            auto source = std::make_shared<kh2::MotionSkeleton>(kh2::read_motion_skeleton(from.data(), from.size()));
+            std::vector<int> source_of(own->joints.size(), -1);
+            for (const auto &[t, s] : own_bones)
+                source_of.at(static_cast<std::size_t>(t)) = s;
+            model.kh_own_source = source;
+            model.kh_own_retarget = std::make_shared<kh2::Retarget>(*source, *own, source_of, std::vector<kh2::Retarget::Limb>{});
+            for (const WeaponBy &w : weapons_by) {
+                const auto g = static_cast<std::size_t>(std::find(model.node_names.begin(), model.node_names.end(), w.node) - model.node_names.begin());
+                const kh2::Motion *motion = motions->motion(w.slot);
+                if (g >= model.kh2_weapon_turn.size() || motion == nullptr) {
+                    say("weapon_by " + w.node + " is ignored");
+                    continue;
+                }
+                kh2::MotionPlayer player(*source);
+                player.evaluate(*motion, 0.0F, kIdentity, nullptr);
+                const auto frame = [&](int bone) {
+                    const Mat m = player.joints().at(static_cast<std::size_t>(bone));
+                    Mat r = axes_of(m);
+                    r[12] = m[12], r[13] = m[13], r[14] = m[14];
+                    return r;
+                };
+                Mat held = mul(inverse(frame(w.by)), frame(w.bone));
+                held[12] *= 0.01F, held[13] *= 0.01F, held[14] *= 0.01F;
+                model.kh2_weapon_turn[g] = mul(held, model.kh2_weapon_turn[g]);
+                khdays_log("models: %s: %s gehalten %.3f %.3f %.3f m", model.name.c_str(), w.node.c_str(), held[12], held[13], held[14]);
+            }
+        }
+"""
+
+SOFT = """        constexpr float kSoft = 8.0F;
         if (kh_soft_moves != 0 && m.name.find("roxas") != std::string::npos) {
-            bool hurt = in_air || cutting != nullptr;
+            const bool grip = kh_ledge_fresh();
+            bool hurt = (in_air && !grip) || cutting != nullptr;
             for (const Playing &p : playing)
-                hurt = hurt || (p.ratio > 0.0F && m.kh2_air.contains(p.name));
+                hurt = hurt || (!grip && p.ratio > 0.0F && m.kh2_air.contains(p.name));
             if (hurt || realtime >= 8.0F) {
                 actor.kh_soft_left = 0.0F;
             } else if (game_cut && actor.shown.size() == skin.size()) {
@@ -543,21 +655,122 @@ SOFT = """        constexpr float kSoft = 6.0F;
             if (actor.kh_soft_left > 0.0F && actor.kh_soft.size() == skin.size()) {
                 actor.kh_soft_left = std::fmax(0.0F, actor.kh_soft_left - realtime);
                 const float t = actor.kh_soft_left / kSoft, share = t * t * (3.0F - 2.0F * t);
-                if (share > 0.0F)
+                if (share > 0.0F) {
+                    /* Gelenk fuer Gelenk an seinem Elternteil: Arme und Beine behalten ihre Laenge, das Schwert laeuft im Bogen */
+                    static std::vector<Mat> from, to, now;
+                    from.resize(skin.size()), to.resize(skin.size()), now.resize(skin.size());
+                    const float weight[2] = {share, 1.0F - share};
                     for (std::size_t j = 0; j < skin.size(); ++j) {
-                        const Mat both[2] = {mul(base, actor.kh_soft[j]), mul(skin[j], m.kh2_rest[j])};
-                        const float weight[2] = {share, 1.0F - share};
-                        skin[j] = mul(khdays::models::blend_frames(both, weight, 2), m.joints[j].inverse_bind);
+                        from[j] = mul(base, actor.kh_soft[j]);
+                        to[j] = mul(skin[j], m.kh2_rest[j]);
+                        const int up = m.joints[j].parent;
+                        if (up >= 0 && static_cast<std::size_t>(up) < j) {
+                            const auto u = static_cast<std::size_t>(up);
+                            const Mat both[2] = {mul(inverse(from[u]), from[j]), mul(inverse(to[u]), to[j])};
+                            now[j] = mul(now[u], khdays::models::blend_frames(both, weight, 2));
+                        } else {
+                            const Mat both[2] = {from[j], to[j]};
+                            now[j] = khdays::models::blend_frames(both, weight, 2);
+                        }
+                        skin[j] = mul(now[j], m.joints[j].inverse_bind);
                     }
+                }
             }
         }
         actor.kh_shown_root = base;
         actor.shown = skin;
+        if (Mat lean; kh_soft_moves != 0 && !in_air && m.name.find("roxas") != std::string::npos && kh_lean(base, realtime, in_air, lean))
+            for (Mat &s : skin)
+                s = mul(lean, s);
+"""
+# Festhalten an einer Kante: die Kamera folgt dem Weg der Figur (sway.cpp) statt dem Sprung des Spiels
+LEDGE = """static Kh2CameraVec kh_ledge_glide(Kh2CameraVec at, Kh2CameraVec last)
+{
+    extern volatile unsigned kh_ledge_grabbed;
+    static unsigned grab;
+    static u32 since;
+    static Kh2CameraVec from;
+    const u32 now = khdays_events_vblank_count();
+    if (grab != kh_ledge_grabbed) {
+        grab = kh_ledge_grabbed;
+        since = now;
+        from = last;
+    }
+    if (grab != 0u && now - since < 20u) {
+        const float x = 1.0f - (float)(now - since) / 20.0f, left = x * x * (3.0f - 2.0f * x);
+        at.x += (from.x - at.x) * left;
+        at.y += (from.y - at.y) * left;
+        at.z += (from.z - at.z) * left;
+    }
+    return at;
+}
+
 """
 PATCHES = {
+    "runtime/net/net_session.c": [ # source/net3ds.c muss wissen, wann das Spiel sucht; Verbinden ueber Funk dauert laenger
+        ("    net.scanning = on != 0;\n", "    net.scanning = on != 0;\n    kh_net_scanning = net.scanning;\n"),
+        ("    net.scanning = 0;\n", "    net.scanning = 0;\n    kh_net_scanning = 0;\n"),
+        ("static u64 now_ns(void)\n", "extern volatile int kh_net_scanning;\nstatic u64 now_ns(void)\n"),
+        ("static const u64 JOIN_SILENT = 5000 * MS;", "static const u64 JOIN_SILENT = 12000 * MS;"),
+        ("static unsigned char buffer[65536];", "static unsigned char buffer[17000];"),
+        ("typedef unsigned long long u64;\n", ""),
+        ('#include <SDL3/SDL.h>\n', ""), ('#include "net_session.h"\n', '#include <SDL3/SDL.h>\n#include "net_session.h"\n'),
+    ],
+    # nur ein Schritt voraus, nicht Sekunden: ein halbes Megabyte je Kanal waere hier zu viel
+    "sound/stream_reader.c": [("#define WINDOW (1u << 18)\n", "#define WINDOW (1u << 12)\n")],
     # Aermel: je 3D-Bild wird nur einer neu an die Hand angepasst, die Feder glaettet dazwischen
     "runtime/mods/cuff_fit.h": [
         ("    HandVec at{}, moving{};\n};\n", "    HandVec at{}, moving{};\n    CuffFit::Target kh_target{}; // 3DS: die letzte Anpassung\n    bool kh_turn = false;\n};\n"),
+        # Punkte, die der Schub ohnehin nicht ansieht, vor dem Winkel verwerfen; der Winkel als Naeherung (Fehler unter 0,01 Fach)
+        ("    Reading read(const HandVec &p) const\n    {\n", """    static float kh_angle(float b, float a)
+    {
+        const float x = std::fabs(a), y = std::fabs(b), most = x > y ? x : y;
+        if (!(most > 0.0F))
+            return 0.0F;
+        const float z = (x > y ? y : x) / most, s = z * z;
+        float r = ((-0.0464964749F * s + 0.15931422F) * s - 0.327622764F) * s * z + z;
+        if (y > x)
+            r = 1.57079637F - r;
+        if (a < 0.0F)
+            r = 3.14159274F - r;
+        return b < 0.0F ? -r : r;
+    }
+    Reading read(const HandVec &p, float before = 1e30F, float inside = 0.0F) const
+    {
+"""),
+        ("        out_of.x = hand_dot(d, axis);\n", "        out_of.x = hand_dot(d, axis);\n        if (!(out_of.x >= from && out_of.x <= to && out_of.x < before))\n            return out_of; // 3DS: `within` bleibt falsch\n"),
+        # Punkte, die naeher an der Achse liegen als der Aermel irgendwo, beruehren ihn nie
+        ("        out_of.r = std::sqrt(a * a + b * b);\n", "        if (inside > 0.0F && a * a + b * b < inside * inside)\n            return out_of;\n        out_of.r = std::sqrt(a * a + b * b);\n"),
+        ("    bool ready = false;\n", "    bool ready = false;\n    float kh_least = 0.0F; // 3DS: die kleinste Weite der Flaeche\n"),
+        ("                for (const Triangle &t : triangles)\n                    cast(start, way, t, slot);\n            }\n        }\n", """                for (const Triangle &t : triangles)
+                    cast(start, way, t, slot);
+            }
+        }
+        kh_least = 1e30F;
+        for (const Slot &slot : slots)
+            if (slot.reach > 0.0F)
+                kh_least = std::min(kh_least, slot.reach);
+"""),
+        ("        for (int pass = 0; pass < 3; ++pass)\n            for (const HandVec &p : points) {\n", """        const float inside = kh_least * 0.999F - settings.clearance - std::max(0.0F, settings.own_clearance);
+        bool moved = true;
+        for (int pass = 0; pass < 3 && moved; ++pass)
+            for (const HandVec &p : points) {
+                if (&p == points.data())
+                    moved = false; // 3DS: hat ein Durchgang nichts verschoben, findet der naechste dasselbe
+"""),
+        ("                const HandVec d = hand_sub(hand_sub(p, target.shift), center);\n", "                moved = true;\n                const HandVec d = hand_sub(hand_sub(p, target.shift), center);\n"),
+        ("            const Reading r = read(hand_sub(p, target.shift));\n            if (r.within", "            const Reading r = read(hand_sub(p, target.shift), 1e30F, inside);\n            if (r.within"),
+        ("        Mat o{};\n        for (std::size_t c = 0; c < 4; ++c)\n            for (std::size_t r = 0; r < 4; ++r)\n                for (std::size_t k = 0; k < 4; ++k)\n                    o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];\n        return o;\n", """        Mat o; // 3DS: die letzte Zeile ist immer 0 0 0 1
+        for (std::size_t c = 0; c < 4; ++c) {
+            const float x = b[c * 4], y = b[c * 4 + 1], z = b[c * 4 + 2];
+            for (std::size_t r = 0; r < 3; ++r)
+                o[c * 4 + r] = a[r] * x + a[4 + r] * y + a[8 + r] * z + (c == 3 ? a[12 + r] : 0.0F);
+            o[c * 4 + 3] = c == 3 ? 1.0F : 0.0F;
+        }
+        return o;
+"""),
+        ("(std::atan2(b, a) + 3.14159265F)", "(kh_angle(b, a) + 3.14159265F)"),
+        ("                const Reading r = read(hand_sub(p, target.shift));\n                if (!r.within || r.covered <= 0.25F || r.x >= band_from)\n", "                const Reading r = read(hand_sub(p, target.shift), band_from, inside);\n                if (!r.within || r.covered <= 0.25F)\n"),
     ],
     "runtime/mods/model_hands.cpp": [
         ("        const CuffFit::Target target =\n            cuff_target_mix(cuff.surfaces.empty() ? cuff.fit.fit(points, m.cuff_settings)\n",
@@ -582,9 +795,11 @@ PATCHES = {
     ],
     # Auf dem 3DS sieht das Spiel jeden Stapel.
     "runtime/mods/models.cpp": [
+        # Maentel und Anhaenger (source/sway.cpp)
+        ("        khdays::secondary::apply_model_secondary(*m.secondary, in, skin);\n    }\n", "        khdays::secondary::apply_model_secondary(*m.secondary, in, skin);\n    }\n    kh_sway(m, skin);\n"),
         ("    if (static_cast<std::uintptr_t>(reinterpret_cast<const unsigned char *>(&here) - khdays_window) >= 0x100000000ULL) {", "    if (static_cast<void>(here), false) {"),
         # Zeitmessung fuers Protokoll: Pose, Ecken verformen, Dreiecke abgeben
-        ("namespace khdays::model_parts {\n\nvoid trace_floor", 'extern "C" unsigned long long svcGetSystemTick(void);\nextern "C" { unsigned long long kh_model_ticks[5]; }\n\nnamespace khdays::model_parts {\n\nvoid trace_floor'),
+        ("namespace khdays::model_parts {\n\nvoid trace_floor", 'extern "C" unsigned long long svcGetSystemTick(void);\nextern "C" { unsigned long long kh_model_ticks[5]; }\n\nnamespace khdays::model_parts {\n\nvoid kh_sway(const Model &m, std::vector<Mat> &skin);\nvoid kh_upright(const float *proj, const Mat &root, float out[16]);\nvoid trace_floor'),
         ("    const uint32_t tex = (7u << 26)", "    float ymin, ymax;\n    const bool seen = in_view(m, proj, ymin, ymax);\n    kh_model_ticks[0] += svcGetSystemTick() - kh_draw_began;\n    if (!seen) {\n        ++kh_model_ticks[4];\n        khdays_g3d_set_clip_owner(0);\n        return;\n    }\n    const uint32_t tex = (7u << 26)"),
         ("        clip.resize(mesh.vertices.size());\n", "        const auto began = svcGetSystemTick();\n        if (skinned(mesh, attr, tex, picture, offset, unskinned, proj.data(), ymin, ymax)) {\n            kh_model_ticks[2] += svcGetSystemTick() - began;\n            continue;\n        }\n        clip.resize(mesh.vertices.size());\n"),
         ("        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {\n            const KhdaysG3dClipVertex tri[3]", "        const auto bent = svcGetSystemTick();\n        kh_model_ticks[1] += bent - began;\n        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {\n            const KhdaysG3dClipVertex tri[3]"),
@@ -593,10 +808,10 @@ PATCHES = {
         ("        std::unique_ptr<Model> loaded;\n        const bool named = khdays_names_model(file, offset, name, sizeof(name)) != 0;\n", "        std::unique_ptr<Model> loaded;\n        const bool named = khdays_names_model(file, offset, name, sizeof(name)) != 0;\n        try {\n"),
         ("        it = models.emplace(key, std::move(loaded)).first;\n", "        } catch (const std::bad_alloc &) {\n            kh_log(\"KH2-Modelle: fuer %s fehlt Speicher, bald noch einmal\", key);\n            later[key] = kh_now + 90U;\n            make_room(kh_now, true);\n            return;\n        }\n        later.erase(key);\n        it = models.emplace(key, std::move(loaded)).first;\n"),
         ("    model_start = static_cast<const unsigned char *>(resource);\n    if (active != nullptr && active->own) {", "    if (active != nullptr && too_many(*active, khdays_events_vblank_count()))\n        active = nullptr;\n    model_start = static_cast<const unsigned char *>(resource);\n    if (active != nullptr && active->own) {"),
-        ("void draw(Model &m)\n{\n", WHOLE + SHADE + AGAIN + "void draw(Model &m)\n{\n    const auto kh_draw_began = svcGetSystemTick();\n"),
+        ("void draw(Model &m)\n{\n", WHOLE + SHADE + SEAT + AGAIN + "void draw(Model &m)\n{\n    const auto kh_draw_began = svcGetSystemTick();\n"),
         ("        play_kh2(m, scaled_root);\n", "        {\n            const auto began = svcGetSystemTick();\n            play_kh2(m, scaled_root);\n            kh_model_ticks[3] += svcGetSystemTick() - began;\n        }\n        if (const auto still = m.ds_turns.find(\"\"); still != m.ds_turns.end()) {\n            // Kapuze und Kordeln haengen fest (tools/kh2_pack.py), auch wenn eine KH2-Bewegung spielt\n            for (const auto &[j, turn] : still->second) {\n                if ((j != 101 && j != 103 && j != 220) || m.joints.size() != 308 || m.joints[j].parent < 0)\n                    continue;\n                const Mat &bind = m.joints[j].bind;\n                skin[j] = mul(skin[static_cast<std::size_t>(m.joints[j].parent)], mul(inverse(bind), mul(turn, bind)));\n                for (std::size_t k = j + 1; k < j + 4 && m.joints[k].parent == static_cast<int>(k) - 1; ++k)\n                    skin[k] = skin[j];\n            }\n        }\n"),
         ("mesh.vertex_alpha == VertexAlpha::blended, mesh.sky);\n        }\n    }\n", "mesh.vertex_alpha == VertexAlpha::blended, mesh.sky);\n        }\n        kh_model_ticks[2] += svcGetSystemTick() - bent;\n    }\n    ++kh_model_ticks[4];\n"),
-        ("    const Mat scaled_root = mul(root, scale);\n", "    const Mat scaled_root = mul(root, scale);\n    if (!kh_again(m, scaled_root, proj)) {\n"),
+        ("    const Mat scaled_root = mul(root, scale);\n", "    const Mat scaled_root = mul(root, scale);\n    kh_count();\n    if (!kh_again(m, scaled_root, proj)) {\n"),
         ("    const Mat unskinned = scaled_root;", "    kh_keep(m, scaled_root);\n    }\n    const Mat unskinned = scaled_root;"),
         # die Ruhelage je Gelenk liegt schon umgekehrt bereit
         ("        const auto rest = [&](std::size_t j) { return inverse(m.joints[j].inverse_bind); };\n",
@@ -604,11 +819,58 @@ PATCHES = {
         ("        return mul(mul(skin[j], inverse(m.joints[j].inverse_bind)), unscale);", "        return mul(mul(skin[j], m.kh2_rest.size() == m.joints.size() ? m.kh2_rest[j] : inverse(m.joints[j].inverse_bind)), unscale);"),
         # Bodenschatten: das fertige Netz noch einmal, vom Grafikchip auf den Boden gelegt
         ("    const uint32_t game_alpha = (material.attr >> 16) & 31u;\n    for (const Mesh &mesh : m.meshes) {\n",
-         "    const uint32_t game_alpha = (material.attr >> 16) & 31u;\n    kh_shade(scaled_root);\n    for (const Mesh &mesh : m.meshes) {\n"),
+         "    const uint32_t game_alpha = (material.attr >> 16) & 31u;\n    kh_shade(scaled_root);\n    const bool seated = kh_seated(m, scaled_root);\n    for (const Mesh &mesh : m.meshes) {\n"
+         "        if (mesh.kh_seat != 0 && (mesh.kh_seat > 0) != seated)\n            continue;\n"),
         ("    ++kh_model_ticks[4];\n    khdays_g3d_set_clip_owner(0);\n}\n\n// Whether `path`", "    khdays_g3d_mod_shade(nullptr, nullptr, nullptr, 0);\n    ++kh_model_ticks[4];\n    khdays_g3d_set_clip_owner(0);\n}\n\n// Whether `path`"),
+        # die Haltung aus Days: aufgeschoben, solange eine Bewegung aus KH2 sie ganz ersetzen kann
+        ("void draw(Model &m)\n{\n", """static void (*kh_days_run)(void *);
+static void *kh_days_of;
+void kh_days_now()
+{
+    if (kh_days_run != nullptr) {
+        const auto run = kh_days_run;
+        kh_days_run = nullptr;
+        run(kh_days_of);
+    }
+}
+
+void draw(Model &m)
+{
+"""),
+        ("    std::vector<const Mat *> ds_turn(m.joints.size(), nullptr);\n", "    skin.resize(m.joints.size());\n    auto kh_days = [&]() {\n    std::vector<const Mat *> ds_turn(m.joints.size(), nullptr);\n"),
+        ("        skin[j] = w != nullptr ? mul(scaled_root, mul(*w, joint.inverse_bind)) : mul(joint_place[j], joint.bind);\n    }\n", """        skin[j] = w != nullptr ? mul(scaled_root, mul(*w, joint.inverse_bind)) : mul(joint_place[j], joint.bind);
+    }
+    };
+    kh_days_run = nullptr;
+    if (m.kh2_motions && !m.kh2_sections.empty() && m.hands.empty() && m.held_name.empty() && trace == 0) {
+        kh_days_of = &kh_days;
+        kh_days_run = [](void *of) { (*static_cast<decltype(kh_days) *>(of))(); };
+    } else {
+        kh_days();
+    }
+"""),
+        ("            play_kh2(m, scaled_root);\n            kh_model_ticks[3]", "            play_kh2(m, scaled_root);\n            kh_days_run = nullptr;\n            kh_model_ticks[3]"),
     ],
     # Jede Dreiecksecke kommt einzeln aus der Datei: gleiche zusammenlegen, sonst wird jede dreimal verformt.
+    "runtime/core/arm7.c": [
+        # Speicherpunkt (source/savepoint.c): schreibt wie der Befehl 8 des Spiels in den Sicherungsspeicher
+        ("static int backup_range(u32 offset, u32 length)\n{\n    return backup != NULL && offset <= backup_size && length <= backup_size - offset;\n}\n",
+         "static int backup_range(u32 offset, u32 length)\n{\n    return backup != NULL && offset <= backup_size && length <= backup_size - offset;\n}\n\n"
+         "int kh_backup_write(u32 to, const void *from, u32 size)\n{\n    if (!backup_range(to, size))\n        return 0;\n    memcpy(backup + to, from, size);\n"
+         "    backup_changed = 1;\n    backup_extent = to + size > backup_extent ? to + size : backup_extent;\n    return 1;\n}\n"),
+    ],
     "runtime/mods/model_load.cpp": [
+        # `hide`: im Sitzen fuehrt der Mantel nicht mehr ueber die Beine. Das Ausgeblendete bleibt als eigenes Netz (kh_seat)
+        ("            std::vector<std::uint32_t> kept, fading;\n", "            std::vector<std::uint32_t> kept, fading, seat;\n"),
+        ("                    ++dropped;\n                    continue;\n                }\n                to.insert(",
+         "                    ++dropped;\n                    seat.insert(seat.end(), mesh.indices.begin() + static_cast<std::ptrdiff_t>(t),\n"
+         "                                mesh.indices.begin() + static_cast<std::ptrdiff_t>(t + 3));\n                    continue;\n                }\n"
+         "                if (&to == &fading)\n                    seat.insert(seat.end(), mesh.indices.begin() + static_cast<std::ptrdiff_t>(t),\n"
+         "                                mesh.indices.begin() + static_cast<std::ptrdiff_t>(t + 3));\n                to.insert("),
+        ("            if (!fading.empty()) {\n                Mesh f = mesh;", "            if (!seat.empty() && h.joints.size() == 5U) {\n                Mesh s = mesh;\n                s.indices = std::move(seat);\n"
+         "                s.kh_seat = 1;\n                weld(s);\n                faded_meshes.push_back(std::move(s));\n                for (std::size_t k = 0; k < 4; ++k)\n"
+         "                    model->kh_legs[k] = joint_named(*model, h.joints[k + 1]);\n            }\n            if (!fading.empty()) {\n                Mesh f = mesh;"),
+        ("                f.translucent = true;\n                faded +=", "                f.translucent = true;\n                f.kh_seat = -1;\n                faded +="),
         ("    for (const auto &[texture, why] : mod.missing_textures) {\n", "    for (const auto &[texture, why] : mod.missing_textures)\n        if (why.find(\"bad_alloc\") != std::string::npos)\n            throw std::bad_alloc(); // lieber spaeter noch einmal als weiss\n    for (const auto &[texture, why] : mod.missing_textures) {\n"),
         ("            if (f.replacement < 0)\n                return nullptr;\n", "            if (kh_mods_short())\n                throw std::bad_alloc();\n            if (f.replacement < 0)\n                return nullptr;\n"),
         ("                khdays_textures_add((name + \"/\" + key + tag).c_str(), texture.width, texture.height, pixels);\n", "                khdays_textures_add((name + \"/\" + key + tag).c_str(), texture.width, texture.height, pixels);\n            if (kh_mods_short())\n                throw std::bad_alloc();\n"),
@@ -622,9 +884,28 @@ PATCHES = {
     # stand sonst bei jedem Bild im Protokoll auf der SD-Karte
     "runtime/camera/kh2_camera_hooks.c": [
         ("    if (want != last_want || flags != last_flags || cam[WORD_MODE] != last_mode) {\n", "    if (0) {\n"),
+        ("    in->player = read_vec(KHDAYS_W(player));\n", "    in->player = kh_ledge_glide(read_vec(KHDAYS_W(player)), s.last_player);\n"),
+        ("static int same_place(Kh2CameraVec player)\n", LEDGE + "static int same_place(Kh2CameraVec player)\n"),
     ],
     # Zeichen fuer Zeichen von der SD-Karte zu lesen dauert Sekunden
     "runtime/mods/model_kh2_motions.cpp": [
+        # Roxas mit zwei Schwertern in seinem normalen Modell: die Bewegungen eines `own`-Satzes stammen von einem anderen
+        # Modell (`own_skeleton`, `own_bone`); `weapon_by <Gelenk> <Knochen> <Halter> at <Slot>` haelt das Schwert wie dort
+        ("    return own_slot(m, slot) ? *m.kh2_own_skeleton : *m.kh2_skeleton;\n",
+         "    if (const auto *more = kh_more_of(m, slot))\n        return *more->source;\n    return own_slot(m, slot) ? (m.kh_own_source ? *m.kh_own_source : *m.kh2_own_skeleton) : *m.kh2_skeleton;\n"),
+        ("    if (own_slot(m, slot))\n        out = played;\n", "    if (const auto *more = kh_more_of(m, slot))\n        more->retarget->apply(played, out);\n    else if (own_slot(m, slot) && m.kh_own_retarget)\n        m.kh_own_retarget->apply(played, out);\n    else if (own_slot(m, slot))\n        out = played;\n"),
+        # `more_skeleton <mdlx> <von> <bis>` und `more_bone <Knochen> <dortiger>`: Bewegungen eines dritten Modells
+        ("// The skeleton a slot's motion plays on, and its pose", "static const Model::KhMore *kh_more_of(const Model &m, std::size_t slot)\n{\n    for (const auto &x : m.kh_more)\n"
+         "        if (slot >= x.from && slot < x.to)\n            return &x;\n    return nullptr;\n}\n\n// The skeleton a slot's motion plays on, and its pose"),
+        ("    std::string skeleton;                   // the mdlx", "    std::string more_skeleton;\n    std::size_t more_from = 0, more_to = 0;\n    std::vector<std::pair<int, int>> more_bones;\n    std::string own_skeleton;\n    std::vector<std::pair<int, int>> own_bones;\n    struct WeaponBy { std::string node; int bone, by; std::size_t slot; };\n    std::vector<WeaponBy> weapons_by;\n    std::string skeleton;                   // the mdlx"),
+        ("        } else if (a == \"skeleton\") {\n", "        } else if (a == \"own_skeleton\") {\n            own_skeleton = b;\n        } else if (a == \"more_skeleton\") {\n            more_skeleton = b;\n            words >> more_from >> more_to;\n        } else if (a == \"more_bone\") {\n            std::string c;\n            int t0 = 0, t1 = 0, s0 = 0, s1 = 0;\n"
+         "            if ((words >> c) && span(b, t0, t1) && span(c, s0, s1) && t1 - t0 == s1 - s0)\n                for (int i = 0; i <= t1 - t0; ++i)\n                    more_bones.emplace_back(t0 + i, s0 + i);\n"
+         "            else\n                say(\"\\\"\" + line + \"\\\" is ignored\");\n        } else if (a == \"weapon_by\") {\n            WeaponBy w{b, 0, 0, 0};\n            std::string at;\n"
+         "            if (words >> w.bone >> w.by >> at >> w.slot)\n                weapons_by.push_back(w);\n        } else if (a == \"own_bone\") {\n            std::string c;\n            int t0 = 0, t1 = 0, s0 = 0, s1 = 0;\n"
+         "            if ((words >> c) && span(b, t0, t1) && span(c, s0, s1) && t1 - t0 == s1 - s0)\n                for (int i = 0; i <= t1 - t0; ++i)\n                    own_bones.emplace_back(t0 + i, s0 + i);\n"
+         "            else\n                say(\"\\\"\" + line + \"\\\" is ignored\");\n        } else if (a == \"skeleton\") {\n"),
+        ("        if (skeleton.empty()) {\n            model.kh2_skeleton = own;\n", OWN_SOURCE + "        if (skeleton.empty()) {\n            model.kh2_skeleton = own;\n"),
+        ("        model.kh2_own_slots.clear();\n        auto motions", "        model.kh2_own_slots.clear();\n        model.kh_own_source.reset();\n        model.kh_own_retarget.reset();\n        model.kh_more.clear();\n        auto motions"),
         # Spielt genau eine Bewegung, gibt es nichts zu mischen
         ("    std::vector<Mat> frames;\n    std::vector<float> weights;\n    for (std::size_t j = 0; j < count; ++j) {\n",
          "    if (poses.size() == 1 && !(game > 0.0F)) {\n        const auto &only = placed.front();\n        for (std::size_t j = 0; j < count; ++j)\n"
@@ -642,7 +923,90 @@ PATCHES = {
         ("    if (mset.empty()) {\n", "    const bool plays_kh2 = !sections.empty() || !model.kh2_air.empty() || !extras.empty() || !weapon_mset.empty() ||\n                           std::any_of(ds_rules.begin(), ds_rules.end(), [](const DsPoseRule &r) { return r.slot >= 0; });\n    if (mset.empty() || !plays_kh2) {\n"),
         ("            std::ifstream f(p, std::ios::binary);\n            if (!f) {", "            std::vector<std::uint8_t> whole;\n            if (!kh_read_whole(p.string().c_str(), whole)) {"),
         ("            return std::vector<std::uint8_t>{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};\n", "            return whole;\n"),
-        ("namespace khdays::model_parts {\n", '#include "../../../../source/read_whole.h"\nextern "C" int kh_soft_moves;\n\nnamespace khdays::model_parts {\n'),
+        ("namespace khdays::model_parts {\n", '#include "../../../../source/read_whole.h"\nextern "C" int kh_soft_moves;\n\nnamespace khdays::model_parts {\nbool kh_lean(const Mat &base, float realtime, bool air, Mat &out); /* sway.cpp */\nbool kh_ledge_fresh();\n'),
+        ("""    std::vector<std::vector<Mat>> placed;
+    for (const Pose &pose : poses) {
+        std::vector<Mat> joints;
+        for (const auto &g : *pose.joints) {
+            Mat w = mul(pose.turn, mul(pose.taken, g));
+            w[12] = (w[12] + pose.offset[0]) * 0.01F;
+            w[13] = (w[13] + pose.offset[1]) * 0.01F;
+            w[14] = (w[14] + pose.offset[2]) * 0.01F;
+            joints.push_back(mul(base, w));
+        }
+        placed.push_back(std::move(joints));
+    }
+""", """    /* 3DS: Drehung, Versatz und Massstab sind fuer alle Knochen gleich und stehen in einer Matrix davor; der Speicher bleibt */
+    static std::vector<std::vector<Mat>> placed, undone;
+    static std::vector<std::vector<char>> has_undone;
+    if (placed.size() < poses.size()) {
+        placed.resize(poses.size());
+        undone.resize(poses.size());
+        has_undone.resize(poses.size());
+    }
+    for (std::size_t i = 0; i < poses.size(); ++i) {
+        const Pose &pose = poses[i];
+        Mat before = mul(pose.turn, pose.taken);
+        before[12] = (before[12] + pose.offset[0]) * 0.01F;
+        before[13] = (before[13] + pose.offset[1]) * 0.01F;
+        before[14] = (before[14] + pose.offset[2]) * 0.01F;
+        before = mul(base, before);
+        const std::size_t n = pose.joints->size();
+        placed[i].resize(n);
+        undone[i].resize(n);
+        has_undone[i].assign(n, 0);
+        for (std::size_t b = 0; b < n; ++b) {
+            Mat w = (*pose.joints)[b];
+            w[12] *= 0.01F;
+            w[13] *= 0.01F;
+            w[14] *= 0.01F;
+            placed[i][b] = mul(before, w);
+        }
+    }
+"""),
+        ("    std::vector<Mat> game_frame(count), mixed(count);\n    std::vector<char> is_mixed(count, 0);\n    for (std::size_t j = 0; j < count; ++j)\n",
+         "    static std::vector<Mat> game_frame, mixed;\n    static std::vector<char> is_mixed;\n    game_frame.resize(count);\n    mixed.resize(count);\n    is_mixed.assign(count, 0);\n    for (std::size_t j = 0; game > 0.0F && j < count; ++j)\n"),
+        ("""    std::vector<Mat> frames;
+    std::vector<float> weights;
+    for (std::size_t j = 0; j < count; ++j) {
+        const int bone""", """    static std::vector<Mat> frames;
+    static std::vector<float> weights;
+    for (std::size_t j = 0; j < count; ++j) {
+        const int bone"""),
+        ("""        frames.assign(1, on_parent ? mul(inverse(game_frame[static_cast<std::size_t>(parent)]), game_frame[j])
+                                   : game_frame[j]);
+        weights.assign(1, game / total);
+""", """        frames.clear();
+        weights.clear();
+        if (game > 0.0F) {
+            frames.push_back(on_parent ? mul(inverse(game_frame[static_cast<std::size_t>(parent)]), game_frame[j])
+                                       : game_frame[j]);
+            weights.push_back(game / total);
+        }
+"""),
+        ("            frames.push_back(on_parent ? mul(inverse(placed[p][pb]), placed[p][b]) : placed[p][b]);\n", """            if (on_parent && !has_undone[p][pb]) { /* 3DS: einmal je Elternteil */
+                has_undone[p][pb] = 1;
+                undone[p][pb] = inverse(placed[p][pb]);
+            }
+            frames.push_back(on_parent ? mul(undone[p][pb], placed[p][b]) : placed[p][b]);
+"""),
+        # die Haltung aus Days erst rechnen, wenn etwas sie braucht (models.cpp: kh_days_wait)
+        ("bool kh_ledge_fresh();\n", "bool kh_ledge_fresh();\nvoid kh_days_now();\n"),
+        ("    if (poses.empty()) {\n        into_idle();\n", "    if (poses.empty()) {\n        kh_days_now();\n        into_idle();\n"),
+        ("        if (trace_kh2 && enters) {\n", "        if (trace_kh2 && enters) {\n            kh_days_now();\n"),
+        ("    static std::vector<Mat> game_frame, mixed;\n", """    {
+        bool days = game > 0.0F;
+        std::size_t least = static_cast<std::size_t>(-1);
+        for (std::size_t i = 0; i < poses.size(); ++i)
+            least = std::min(least, placed[i].size());
+        days = days || count < skin.size();
+        for (std::size_t j = 0; !days && j < count; ++j)
+            days = m.kh2_bone[j] < 0 || static_cast<std::size_t>(m.kh2_bone[j]) >= least;
+        if (days)
+            kh_days_now();
+    }
+    static std::vector<Mat> game_frame, mixed;
+"""),
     ],
     # Die Flaechen vor dem Beschnitt braucht nur der PC (Zwischenbilder); KH2-Dreiecke liegen fast immer ganz im Bild.
     "gfx/g3d_geometry.c": [
@@ -704,7 +1068,42 @@ MOTION = [
     ("        moved[e] = 1;\n        pass();\n", "        moved[e] = 1;\n        pass(m, e);\n"),
     # Sinus und Kosinus zusammen, auf sechs Stellen genau
     ("    const float c = std::cos(a), s = std::sin(a);\n    Mat4 r = m;\n",
-     "    float c, s;\n    {\n        const float q = a * 0.63661977F;\n        const int n = static_cast<int>(q < 0.0F ? q - 0.5F : q + 0.5F);\n        const float x = (a - static_cast<float>(n) * 1.5707855F) - static_cast<float>(n) * 1.0834e-5F, z = x * x;\n        const float si = x + x * z * (-1.6666654611e-1F + z * (8.3321608736e-3F - z * 1.9515295891e-4F));\n        const float co = 1.0F - 0.5F * z + z * z * (4.166664568e-2F + z * (-1.388731625e-3F + z * 2.443315711e-5F));\n        s = (n & 1) ? co : si;\n        c = (n & 1) ? si : co;\n        s = (n & 2) ? -s : s;\n        c = ((n + 1) & 2) ? -c : c;\n    }\n    Mat4 r = m;\n"),
+     "    float c, s;\n    {\n        const float q = a * 0.63661977F;\n        const int n = static_cast<int>(q < 0.0F ? q - 0.5F : q + 0.5F);\n        const float x = (a - static_cast<float>(n) * 1.5707855F) - static_cast<float>(n) * 1.0834e-5F, z = x * x;\n        const float si = x + x * z * (-1.6666654611e-1F + z * (8.3321608736e-3F - z * 1.9515295891e-4F));\n        const float co = 1.0F - 0.5F * z + z * z * (4.166664568e-2F + z * (-1.388731625e-3F + z * 2.443315711e-5F));\n        s = (n & 1) ? co : si;\n        c = (n & 1) ? si : co;\n        s = (n & 2) ? -s : s;\n        c = ((n + 1) & 2) ? -c : c;\n    }\n    Mat4 r = m;\n"),    ("""    const Mat4 d =
+        mul(unscaled(source[static_cast<std::size_t>(s)]), source_rest_inverse_[static_cast<std::size_t>(s)]);
+    Mat4 m = mul(swing[t], mul(turn_of(d), turn_of(target_rest_[t])));
+""", """    /* 3DS: die Drehung eines Knochens haengt nur von der Vorlage ab; jeder weitere Durchlauf nimmt die gerechnete */
+    if (!kh_turned_has[t]) {
+        const Mat4 d =
+            mul(unscaled(source[static_cast<std::size_t>(s)]), source_rest_inverse_[static_cast<std::size_t>(s)]);
+        kh_turned[t] = mul(turn_of(d), turn_of(target_rest_[t]));
+        kh_turned_has[t] = 1;
+    }
+    Mat4 m = kh_swung[t] ? mul(swing[t], kh_turned[t]) : kh_turned[t];
+"""),
+    ("void Retarget::order_bones() {\n", "static std::vector<Mat4> kh_turned;\nstatic std::vector<char> kh_turned_has, kh_swung;\n\nvoid Retarget::order_bones() {\n"),
+    ("""    out.assign(n, kUnit);
+    std::vector<Mat4> swing(n, kUnit);
+    std::vector<Vec4> heads(n, {0.0F, 0.0F, 0.0F, 1.0F});
+    std::vector<char> moved(n, 0);
+    std::vector<float> stretch(n, 1.0F);
+    std::vector<char> dirty(n, 0);
+""", """    static std::vector<Mat4> swing; /* 3DS: nur der Hauptfaden rechnet hier; der Speicher bleibt */
+    static std::vector<Vec4> heads;
+    static std::vector<char> moved, dirty;
+    static std::vector<float> stretch;
+    out.resize(n);
+    kh_turned.resize(n);
+    kh_turned_has.assign(n, 0);
+    kh_swung.assign(n, 0);
+    swing.resize(n);
+    heads.resize(n);
+    moved.assign(n, 0);
+    stretch.assign(n, 1.0F);
+    dirty.resize(n);
+"""),
+    ("        swing[u] = mul(arc(minus(lower_way, hip), minus(knee, hip)), swing[u]);\n", "        {\n            const Mat4 a = arc(minus(lower_way, hip), minus(knee, hip));\n            swing[u] = kh_swung[u] ? mul(a, swing[u]) : a;\n            kh_swung[u] = 1;\n        }\n"),
+    ("        swing[m] = mul(arc(minus(end_way, knee), minus(end, knee)), swing[m]);\n", "        {\n            const Mat4 a = arc(minus(end_way, knee), minus(end, knee));\n            swing[m] = kh_swung[m] ? mul(a, swing[m]) : a;\n            kh_swung[m] = 1;\n        }\n"),
+
 ]
 
 
@@ -742,8 +1141,14 @@ def main():
             text = text.replace(before, "return (uint8_t *)(address >= 0x01ff8000u && address < 0x08000000u ? address + 0x08000000u : address);")
         if rel == "runtime/mods/model_parts.h":
             for before, after in [
-                    ("    std::vector<std::uint32_t> indices;\n    int replacement = -1;\n", "    std::vector<std::uint32_t> indices;\n    mutable struct KhSkin *kh_skin = nullptr; // 3DS: source/skin.c\n    mutable bool kh_tried = false;\n    int replacement = -1;\n"),
+                    ("    std::vector<std::uint32_t> indices;\n    int replacement = -1;\n", "    std::vector<std::uint32_t> indices;\n    int kh_seat = 0; // 3DS: 1 nur im Sitzen, -1 nur im Stehen\n    mutable struct KhSkin *kh_skin = nullptr; // 3DS: source/skin.c\n    mutable bool kh_tried = false;\n    int replacement = -1;\n"),
+                    ("    std::vector<Mesh> meshes;\n    float scale = 1.0F;\n", "    std::vector<Mesh> meshes;\n    std::array<int, 4> kh_legs{-1, -1, -1, -1}; // 3DS: Oberschenkel und Wade links, rechts (`hide`)\n    float scale = 1.0F;\n"),
                     ("namespace khdays::model_parts {\n\nusing Mat", '#include "../../../../source/skin.h"\n\nnamespace khdays::model_parts {\n\nusing Mat'),
+                    ("    std::vector<std::pair<std::size_t, std::size_t>> kh2_own_slots;\n", "    std::vector<std::pair<std::size_t, std::size_t>> kh2_own_slots;\n"
+                     "    // 3DS: `more_skeleton`: Plaetze [from, to) mit Bewegungen eines weiteren Modells\n    struct KhMore {\n        std::size_t from, to;\n"
+                     "        std::shared_ptr<const khdays::assets::kh2::MotionSkeleton> source;\n        std::shared_ptr<const khdays::assets::kh2::Retarget> retarget;\n    };\n    std::vector<KhMore> kh_more;\n"
+                     "    // 3DS: `own_skeleton`: das Modell, fuer das die `own`-Bewegungen gemacht sind, und der Weg von dort hierher\n"
+                     "    std::shared_ptr<const khdays::assets::kh2::MotionSkeleton> kh_own_source;\n    std::shared_ptr<const khdays::assets::kh2::Retarget> kh_own_retarget;\n"),
                     ("    std::vector<Mat> shown;\n", "    std::vector<Mat> shown;\n    Mat kh_shown_root = kIdentity; // 3DS: `shown` ist die Haut selbst, auf diesem Platz\n    std::vector<Mat> kh_soft; // 3DS: die Haltung vor einem harten Schnitt, wird kurz ausgeblendet\n    float kh_soft_left = 0.0F;\n"),
                     # Beide Matrizen haben fast immer die letzte Zeile 0 0 0 1
                     ("inline Mat mul(const Mat &a, const Mat &b)\n{\n    Mat r{};\n", AFFINE),

@@ -121,7 +121,7 @@ void kh_input_scan(void)
     zlr |= held & ~before & (KEY_ZL | KEY_ZR);
     if (kh2_prompt_kind() < 0) {
         x_pressed = 0;
-    } else if (held & ~before & KEY_X) {
+    } else if ((held & ~before & KEY_X) && !(held & KEY_L)) { /* mit L ist X ein Kurzbefehl */
         x_pressed = 1;
     }
     if ((held & (KEY_L | KEY_R | KEY_START)) == (KEY_L | KEY_R | KEY_START)) {
@@ -142,7 +142,7 @@ u16 khdays_input_keyinput(void)
 }
 u16 khdays_input_xy(void)
 {
-    return (u16)(0x2c00 & ~(((held & KEY_X) && kh2_prompt_kind() < 0 ? 0x400 : 0) | (held & KEY_Y ? 0x800 : 0)));
+    return (u16)(0x2c00 & ~(((held & KEY_X) && (kh2_prompt_kind() < 0 || (held & KEY_L)) ? 0x400 : 0) | (held & KEY_Y ? 0x800 : 0)));
 }
 int khdays_input_touch(int *x, int *y)
 {

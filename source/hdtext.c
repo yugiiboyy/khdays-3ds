@@ -44,7 +44,14 @@ typedef struct Canvas { u8 *chars; int w, h; u8 bpp, pad[3]; int row; } Canvas;
 typedef struct Image { const s8 *widths; const u8 *bits; } Image;
 
 int kh_hd_text = 1;
-KhLetters kh_letters[2];
+KhLetters kh_letters[2], kh_letters_shown[2];
+
+void kh_text_show(int engine)
+{
+    const int n = kh_letters[engine].n;
+    kh_letters_shown[engine].n = n;
+    memcpy(kh_letters_shown[engine].l, kh_letters[engine].l, (size_t)n * sizeof(KhLetter));
+}
 uint16_t kh_letter_at[192][256];
 uint8_t kh_letter_row[192];
 static Op ops[OPS];
@@ -530,8 +537,8 @@ void kh_text_draw(int engine)
     KhVtx *const v = verts + engine * KH_LETTERS * 6;
     int n = 0;
     if (ready != 1) return;
-    for (int i = 0; i < kh_letters[engine].n; ++i) {
-        const KhLetter *l = &kh_letters[engine].l[i];
+    for (int i = 0; i < kh_letters_shown[engine].n; ++i) {
+        const KhLetter *l = &kh_letters_shown[engine].l[i];
         float q[8];
         if (l->label || l->seen * 2 < l->total || !kh_text_quad(l, l->x, l->y, q)) continue;
         for (int k = 0; k < 6; ++k, ++n) {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Bilder der genannten Gegnerklassen in Mission 1352 (dort geht es sofort los): sh tools/enemies.sh <Bildname> <Klasse hex>...
-[ -n "$ZWEI" ] && A=app2/azahar || A=app/azahar-windows-msvc-2127.1.1
+case "$ZWEI" in "") A=app/azahar-windows-msvc-2127.1.1;; 3) A=app3/azahar;; *) A=app2/azahar;; esac
 T=../azahar/$A/user/sdmc/3ds/khdays
 name=$1; shift
 echo "$*" > $T/bilder/gegner.txt
