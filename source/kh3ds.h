@@ -20,4 +20,5 @@ struct Thread_tag *kh_thread(const char *name, void (*run)(void *), void *wake, 
 void kh_leave_init(void);
 void kh_leave(void) __attribute__((noreturn));
 void kh_leave_hard(void) __attribute__((noreturn));
+int kh_english(void); /* services.c: 1, wenn die eigenen Menues englisch sind */
 #endif

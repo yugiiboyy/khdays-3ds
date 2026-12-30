@@ -5,11 +5,12 @@ noch einmal mit 256x192 Punkten BGR555: das scheint durch die halb durchsichtige
 import subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import language  # noqa: E402
 import l2d  # noqa: E402
 from hed import Package  # noqa: E402
 
 package, ffmpeg, targets = Package(sys.argv[1]), sys.argv[2], sys.argv[3:]
-w, h, sheet = list(l2d.textures(package.get("gr/l2d/days_theatre.l2d")))[2]
+w, h, sheet = list(l2d.textures(package.get(language.MARE + "/l2d/days_theatre.l2d")))[2]
 LOGO, ART = (0, 0, 872, 632), (1056, 4, 982, 1001)  # x, y, Breite, Hoehe im Blatt
 SCALE = 0.3075  # Bildpunkte des 3DS je Punkt des Blatts; oben und unten gleich, damit das Bild weitergeht
 LEFT, SPLIT = 28, 219  # linker Rand des Bildes unten; ab dieser Zeile liegt es auf dem unteren Bildschirm
@@ -62,5 +63,7 @@ for name, pw, ph, px in (("oben", 800, 240, above), ("unten", 320, 240, below)):
     rgba = bytearray(b"\xff" * (pw * ph * 4))
     for k in range(3):
         rgba[k::4] = px[k::3]
-    l2d.png(f"build/titel_hd/{name}.png", pw, ph, rgba)
+    preview = Path("build/titel_hd")  # nur zum Ansehen
+    preview.mkdir(parents=True, exist_ok=True)
+    l2d.png(preview / f"{name}.png", pw, ph, rgba)
 print("titel.bin", len(data))

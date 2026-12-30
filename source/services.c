@@ -131,7 +131,15 @@ void khdays_scripts_saved(void) {}
 void khdays_missions_saved(int file) { (void)file; }
 
 /* --- Einstellungen --- */
-int khdays_settings_game_language(void) { return 3; } /* DS-Zaehlung: 3 = Deutsch */
+int kh_language; /* optionen.txt: sprache, 0 = nach der Karte */
+int khdays_settings_game_language(void) /* DS-Zaehlung: 1 Englisch, 2 Franzoesisch, 3 Deutsch, 4 Italienisch, 5 Spanisch */
+{
+    extern int khdays_rom_is_us(void);
+    return kh_language != 0 ? kh_language : khdays_rom_is_us() ? 1 : 3;
+}
+/* Die eigenen Menues gibt es auf Deutsch und Englisch. */
+extern int khdays_rom_language(int language);
+int kh_english(void) { return khdays_rom_language(khdays_settings_game_language()) != 3; }
 void khdays_settings_nickname(char *name, int size) { snprintf(name, (size_t)size, "Roxas"); }
 int khdays_host_player_name(const char *nickname, unsigned short *name, int room)
 {

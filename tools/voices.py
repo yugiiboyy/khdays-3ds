@@ -9,5 +9,7 @@ for key, words in scene_videos.entries():
         with tempfile.TemporaryDirectory() as tmp:
             film, out = Path(tmp, "a.mp4"), to / f"mnl_{key[4:]}.pcm"
             scene_videos.plain(src / (words[0] + ".mp4"), film)
+            if out.exists():
+                continue
             subprocess.run([ff, "-y", "-v", "error", "-i", film, "-vn", "-ac", "1", "-ar", "32000", "-f", "s16le", out], check=True)
             print(out.name, round(out.stat().st_size / 64000, 1), "s")

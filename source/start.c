@@ -50,6 +50,23 @@ static void autoload(void)
     AutoloadCallback();
 }
 
+/* US-Fassung: das Abbild an die Adressen der EU-Fassung schieben, nach autoload und dem Loeschen des BSS (die gehen nach
+ * den Angaben des Moduls selbst); nach move_us_image in runtime/core/start.c aus khdays-port (MIT). */
+static void move_us_image(void)
+{
+    static const u32 tables[2] = {0x01ffa1f8, 0x01ffa598}; /* NNSi_G3dSendTexMtxMode0/2 */
+    const u32 end = PARAMS[3];
+    if (!khdays_rom_is_us()) return;
+    memmove(KHDAYS_W(KHDAYS_US_SHIFT_FROM + KHDAYS_US_SHIFT), KHDAYS_W(KHDAYS_US_SHIFT_FROM), end - KHDAYS_US_SHIFT_FROM);
+    for (int t = 0; t < 2; ++t) {
+        u32 *f = KHDAYS_W(tables[t]);
+        for (int i = 0; i < 8; ++i) {
+            if (f[i] >= KHDAYS_US_SHIFT_FROM && f[i] < end) f[i] += KHDAYS_US_SHIFT;
+        }
+    }
+    kh_log("Start: US-Modul verschoben");
+}
+
 void kh_run_game(void *reset)
 {
     (void)reset;
@@ -64,6 +81,7 @@ void kh_run_game(void *reset)
     }
     autoload();
     clear32(0, PARAMS[3], PARAMS[4] - PARAMS[3]);
+    move_us_image();
     khdays_data_init(-1);
     khdays_data_init(-2);
     khdays_data_init(-3);

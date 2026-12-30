@@ -6,6 +6,7 @@ Zeichenbelegung: tools/hd/kh2_fonts.py aus khdays-port (MIT)."""
 import ast, struct, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import language  # noqa: E402
 import skel  # noqa: E402
 from kh2_seq import part  # noqa: E402
 
@@ -15,12 +16,12 @@ code = {"struct": struct}
 exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("international_map", "nftr_map", "unpack", "span")], []),
              "kh2_fonts", "exec"), code)
 slots = code["international_map"]()
-info = (src / "original/msg/gr/fontinfo.bar").read_bytes()
+info = (src / f"original/msg/{language.KH2}/fontinfo.bar").read_bytes()
 SHEETS = {"sys": (36, 48, 28, 0), "evt": (48, 64, 21, 1)}
 
 
 def sheet(name):
-    raw = subprocess.run([ff, "-v", "error", "-i", src / f"remastered/msg/gr/fontimage.bar/GR_fontimage_bar{SHEETS[name][3]}.png", "-f", "rawvideo",
+    raw = subprocess.run([ff, "-v", "error", "-i", src / f"remastered/msg/{language.KH2}/fontimage.bar/{language.KH2.upper()}_fontimage_bar{SHEETS[name][3]}.png", "-f", "rawvideo",
                           "-pix_fmt", "rgba", "-"], capture_output=True, check=True).stdout
     # evt hat einen schwarzen Rand: nur das helle Innere zaehlt
     return [raw[i + 3] if name == "sys" else min(255, raw[i] * 2) * raw[i + 3] // 255 for i in range(0, len(raw), 4)]

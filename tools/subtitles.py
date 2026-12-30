@@ -1,8 +1,9 @@
-"""Deutsche Untertitel der HD-Szenen aus der eigenen PC-Fassung (Image/Mare.hed), fuer source/video.c.
+"""Untertitel der HD-Szenen aus der eigenen PC-Fassung (Image/Mare.hed), fuer source/video.c.
 python tools/subtitles.py <Mare.hed> <.../khdays/video>   Formate und Vorgehen: docs/HD_SCREENS.md in khdays-port (MIT)."""
 import re, struct, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import language  # noqa: E402
 import scene_videos  # noqa: E402
 from hed import Package  # noqa: E402
 
@@ -11,7 +12,7 @@ mare, target = Package(sys.argv[1]), Path(sys.argv[2])
 
 words = {}
 for table in ("000", "050", "100", "300", "800"):
-    b = mare.get(f"gr/message/de/event/hd/bin/cthd{table}.ctd")
+    b = mare.get(f"{language.MARE}/message/{language.LANG}/event/hd/bin/cthd{table}.ctd")
     count, at = struct.unpack_from("<H", b, 0x0E)[0], struct.unpack_from("<I", b, 0x10)[0]
     for i in range(count):
         mid, group, text, _ = struct.unpack_from("<4H", b, at + 8 * i)
@@ -20,7 +21,7 @@ for table in ("000", "050", "100", "300", "800"):
             end += 2
         words[group, mid] = "".join(c for c in b[text:end].decode("utf-16-le") if not 0xE000 <= ord(c) <= 0xF8FF)
 
-cod, tm2 = mare.get("gr/font/eventfont.cod"), mare.get("gr/font/eventfont.tm2")
+cod, tm2 = mare.get(language.MARE + "/font/eventfont.cod"), mare.get(language.MARE + "/font/eventfont.tm2")
 glyphs = {chr(c): (x, y, w) for c, x, y, _, w in struct.iter_unpack("<HHHBB", cod[:len(cod) // 8 * 8])}
 _, _, isize, hsize, _, _, _, ctype, itype, PW, _ = struct.unpack_from("<IIIHHBBBBHH", tm2, 16)
 assert itype == 5
@@ -87,11 +88,11 @@ def draw(lines):
 
 
 def schedule(movie):
-    b = mare.get(f"gr/event/de/hd/hd{movie}/hd{movie}.exia2")
+    b = mare.get(f"{language.MARE}/event/{language.LANG}/hd/hd{movie}/hd{movie}.exia2")
     out = []
     for kind in ("MOVIE", "ANIM") if b else ():
         for cat in re.findall(rb'<SCHEDULE_CATEGORY type = "SCHEDULE_CATEGORY_TEXT_%s">(.*?)</SCHEDULE_CATEGORY>' % kind.encode(), b, re.S):
-            if b'Language="LANGUAGE_GE"' in cat:
+            if b'Language="' + language.EVENT + b'"' in cat:
                 for data in re.findall(rb"<DATA ([^>]*)/>", cat):
                     a = dict(re.findall(rb'(\w+)="([^"]*)"', data))
                     if b"TextID" in a:

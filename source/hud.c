@@ -42,6 +42,7 @@ static int nbatch;
 u32 kh_hud_tick; /* ein Schritt je VBlank (display.c) */
 #define tick kh_hud_tick
 static u8 advance[256];
+static const char *L(const char *german, const char *english) { return kh_english() ? english : german; }
 static const u8 *lines[64];
 static int nlines, shown_level, shown_hp;
 
@@ -215,7 +216,7 @@ static void take_menu(KhHud *hud)
     u32 state, at;
     int id;
     hud->blue = 1;
-    if (GetLanguage() != 3 || data_ov025_020b574c[0] != 0 || data_ov025_020b574c[1] != 0 || !ram(camp) || !ram(game)
+    if ((GetLanguage() != 3 && GetLanguage() != 1) || data_ov025_020b574c[0] != 0 || data_ov025_020b574c[1] != 0 || !ram(camp) || !ram(game)
         || !ram(state = W32(camp, 0x959c))) {
         return;
     }
@@ -259,7 +260,7 @@ static void take_over(KhHud *hud)
     const u32 scene = data_ov027_02084364;
     int cursor;
     u32 mode;
-    if (GetLanguage() != 3 || !ram(scene) || (data_0204c240 & 4) || (W32(scene, 0x1c) & 1)) {
+    if ((GetLanguage() != 3 && GetLanguage() != 1) || !ram(scene) || (data_0204c240 & 4) || (W32(scene, 0x1c) & 1)) {
         return;
     }
     mode = W32(scene, 0x24);
@@ -780,7 +781,7 @@ static void deck(const KhHud *h, float left)
             label(slot, (h->mode != 0) + (on ? 2 : 1), p.x + (quick ? 11.0f : 3.0f), p.y - 8.0f);
             label_letters(slot, (h->mode != 0) + (on ? 2 : 1), p.x + (quick ? 11.0f : 3.0f), p.y - 8.0f);
             /* Days hat sie seit dem Start noch nie gezeigt (Infotext von Anfang an): die drei festen Woerter */
-            static const char *const usual[3] = {"Angriff", "Magie", "Items"};
+            const char *const usual[3] = {L("Angriff", "Attack"), L("Magie", "Magic"), "Items"};
             if (h->mode == 0 && k < 3 && nwords == 0 && !label_seen) letters(usual[k], p.x + 10.0f, p.y - 6.0f, 0.9f, k ? 0x40404080u : 0x80808080u);
             if (h->count[slot] >= 0) number(h->count[slot], p.x + 74.0f, p.y);
         }
@@ -792,7 +793,7 @@ static void letters(const char *t, float x, float y, float scale, u32 rgba);
 
 static void reaction(int kind, float left, float y)
 {
-    static const char *const word[4] = {"KONTERSCHLAG", "STELLUNGSSPIEL", "DUELL", "SPEICHERN"};
+    const char *const word[4] = {L("KONTERSCHLAG", "COUNTER"), L("STELLUNGSSPIEL", "REVERSAL"), L("DUELL", "DUEL"), L("SPEICHERN", "SAVE")};
     const char *w = word[kind & 3];
     Pose p = plain;
     p.sx = p.sy = 0.62f;
@@ -987,10 +988,11 @@ static void capsules(const char *const *words, int rows, int chosen, float y)
 
 static void menu_front(const KhHud *h)
 {
-    static const char *const root[7] = {"Tafeln", "Holo-Missionen", "Berichte", "Tutorien", "Konfiguration", "Speichern", "Titelbildschirm"};
-    static const char *const sub[4] = {"Normale Missionen", "Herausforderungen", "Roxas' Tagebuch", "Gegnerprofile"};
+    const char *const root[7] = {L("Tafeln", "Panels"), L("Holo-Missionen", "Holo-Missions"), L("Berichte", "Files"), L("Tutorien", "Tutorials"),
+                                 L("Konfiguration", "Config"), L("Speichern", "Save"), L("Titelbildschirm", "Title Screen")};
+    const char *const sub[4] = {L("Normale Missionen", "Normal Missions"), L("Herausforderungen", "Challenges"), L("Roxas' Tagebuch", "Roxas's Diary"), L("Gegnerprofile", "Enemy Profiles")};
     static const u8 help[7] = {9, 10, 12, 15, 11, 16, 17}, sub_help[4] = {18, 19, 13, 14};
-    static const char *const answers[2] = {"Ja", "Nein"};
+    const char *const answers[2] = {L("Ja", "Yes"), L("Nein", "No")};
     const char *const *words = h->menu == 2 ? sub + (h->entry >= 12 ? 2 : 0) : root;
     const int rows = h->menu == 2 ? 2 : 7, chosen = h->menu == 3 ? 6 : h->menu == 2 ? h->entry & 1 : h->entry;
     char text[32];
@@ -1024,23 +1026,23 @@ static void menu_front(const KhHud *h)
     p.y = 84;
     draw(CAMP + 93, tick, &p);
     letters("Roxas", 226, 66, 1, 0x80808080u);
-    letters("ST", 226, 81, 1, 0x80602080u);
-    letters("LP", 226, 93, 1, 0x20802080u);
+    letters(L("ST", "LV"), 226, 81, 1, 0x80602080u);
+    letters(L("LP", "HP"), 226, 93, 1, 0x20802080u);
     snprintf(text, sizeof(text), "%d", h->level);
     letters(text, 274 - letters_w((const u8 *)text, (int)strlen(text), 1), 81, 1, 0x80808080u);
     snprintf(text, sizeof(text), "%d", h->hp);
     letters(text, 274 - letters_w((const u8 *)text, (int)strlen(text), 1), 93, 1, 0x80808080u);
-    letters("TAG", 224, 25, 1, 0x80500880u);
+    letters(L("TAG", "DAY"), 224, 25, 1, 0x80500880u);
     digits(51, h->day, 276, 26);
     /* unten: Taler, Herzpunkte, Erklaerung */
-    letters("TALER", -26, 160, 1, 0x80400c80u);
+    letters(L("TALER", "MUNNY"), -26, 160, 1, 0x80400c80u);
     digits(51, h->munny, 74, 160);
-    letters("HERZPUNKTE", -26, 174, 0.85f, 0x18508080u);
+    letters(L("HERZPUNKTE", "HEARTS"), -26, 174, 0.85f, 0x18508080u);
     digits(61, h->hearts, 74, 174);
     line(h->menu == 2 ? sub_help[h->entry - 10] : help[chosen], 92, 162);
     if (h->menu == 3) {
         block(-32, 0, 288, 192, 0x00000050u);
-        if (nlines > 21) middle("Spiel beenden und zur\xfc" "ck zum Titelbildschirm?", 128, 60, 0x80808080u);
+        if (nlines > 21) middle(L("Spiel beenden und zur\xfc" "ck zum Titelbildschirm?", "Return to the title screen?"), 128, 60, 0x80808080u);
         capsules(answers, 2, h->entry, 92);
     }
 }
@@ -1100,17 +1102,19 @@ static void playtime(int seconds, float right, float y)
 
 static void save_screen(const KhHud *h)
 {
-    static const char *const choice[2] = {"Speichern", "Titelbildschirm"}, *const answers[2] = {"Ja", "Nein"};
-    static const char *const help[2] = {"Den Spielstand sichern.", "Das Spiel beenden und zum\nTitelbildschirm zur\xfc" "ckkehren."};
-    static const char *const notes[4] = {"", "Gespeichert.", "Das Speichern ist fehlgeschlagen.", "Gel\xf6" "scht."};
-    static const char *const question[5] = {"", "Zum Titelbildschirm? Nicht Gespeichertes geht verloren.",
-                                            "Diesen Spielstand \xfc" "berschreiben?", "Diesen Spielstand wirklich l\xf6" "schen?",
-                                            "Drahtlose Verbindung starten?"};
+    const char *const choice[2] = {L("Speichern", "Save"), L("Titelbildschirm", "Title Screen")}, *const answers[2] = {L("Ja", "Yes"), L("Nein", "No")};
+    const char *const help[2] = {L("Den Spielstand sichern.", "Save your progress."),
+                                 L("Das Spiel beenden und zum\nTitelbildschirm zur\xfc" "ckkehren.", "Quit the game and return\nto the title screen.")};
+    const char *const notes[4] = {"", L("Gespeichert.", "Saved."), L("Das Speichern ist fehlgeschlagen.", "Saving failed."), L("Gel\xf6" "scht.", "Deleted.")};
+    const char *const question[5] = {"", L("Zum Titelbildschirm? Nicht Gespeichertes geht verloren.", "Go to the title screen? Unsaved progress will be lost."),
+                                     L("Diesen Spielstand \xfc" "berschreiben?", "Overwrite this save?"),
+                                     L("Diesen Spielstand wirklich l\xf6" "schen?", "Really delete this save?"),
+                                     L("Drahtlose Verbindung starten?", "Start wireless communication?")};
     const Pose frame = {9.8f, 0, 0.4615f, 0.4615f, 0, {1, 1, 1, 1}, 0, 0, 0, 0}; /* 512 x 416 mittig, der Rahmen reicht weiter */
     static const KhSaveSlot none;
     const int top = h->slot > 2; /* das Gastspiel steht unter den drei Plaetzen: die Liste rueckt einen weiter */
     const KhSaveSlot *now = h->load && h->slot > 2 ? &none : &kh_save_slots[h->load ? h->slot : 3];
-    const char *const head = h->load ? "LADEN" : "SPEICHERN";
+    const char *const head = h->load ? L("LADEN", "LOAD") : L("SPEICHERN", "SAVE");
     const char *says;
     char text[32];
     Pose p;
@@ -1122,8 +1126,8 @@ static void save_screen(const KhHud *h)
     digits(SAVE - CAMP + 28, now->munny, 60, 151.5f);
     playtime(now->seconds, 60, 167.5f);
     letters(head, 44.5f - letters_w((const u8 *)head, (int)strlen(head), 0.8f) / 2, 4.5f, 0.8f, 0x80808080u);
-    letters("TALER", -26, 151, 0.8f, 0x80501880u);
-    letters("SPIELZEIT", -26, 167, 0.8f, 0x2060ff80u);
+    letters(L("TALER", "MUNNY"), -26, 151, 0.8f, 0x80501880u);
+    letters(L("SPIELZEIT", "TIME"), -26, 167, 0.8f, 0x2060ff80u);
     place_name(276, 13);
     if (h->save == 1) {
         for (int pass = 0; pass < 2; ++pass) {
@@ -1171,19 +1175,20 @@ static void save_screen(const KhHud *h)
             const KhSaveSlot *s = n > 2 ? &none : &kh_save_slots[n];
             const float y = 37.0f * (float)i;
             if (n > 2) {
-                letters("Gastspiel", 50, y + 37.5f, 1, 0x80808080u);
-                letters("Ohne eigenen Spielstand mitspielen", 50, y + 51.5f, 0.75f, 0x80602080u);
+                letters(L("Gastspiel", "Guest"), 50, y + 37.5f, 1, 0x80808080u);
+                letters(L("Ohne eigenen Spielstand mitspielen", "Join without a save of your own"), 50, y + 51.5f, 0.75f, 0x80602080u);
                 continue;
             }
             snprintf(text, sizeof(text), "%d", n + 1);
             middle(text, 33.8f, y + 43, 0x80808080u);
             if (s->state == 1) {
-                snprintf(text, sizeof(text), "Tag %d", s->day);
+                snprintf(text, sizeof(text), L("Tag %d", "Day %d"), s->day);
                 letters(text, 50, y + 37.5f, 1, 0x80808080u);
-                letters("Schloss", 188 - letters_w((const u8 *)"Schloss", 7, 0.85f), y + 38.5f, 0.85f, 0x80602080u);
-                letters("TALER", 50, y + 51.5f, 0.75f, 0x80501880u);
+                const char *const castle = L("Schloss", "Castle");
+                letters(castle, 188 - letters_w((const u8 *)castle, (int)strlen(castle), 0.85f), y + 38.5f, 0.85f, 0x80602080u);
+                letters(L("TALER", "MUNNY"), 50, y + 51.5f, 0.75f, 0x80501880u);
             } else {
-                letters(s->state == 0 ? h->load ? "Kein Spielstand" : "Neuen Spielstand anlegen" : "Spielstand besch\xe4" "digt", 50, y + 44, 1, 0x60606080u);
+                letters(s->state == 0 ? h->load ? L("Kein Spielstand", "No save data") : L("Neuen Spielstand anlegen", "Create a new save") : L("Spielstand besch\xe4" "digt", "Damaged save"), 50, y + 44, 1, 0x60606080u);
             }
         }
         p = plain;
@@ -1198,9 +1203,16 @@ static void save_screen(const KhHud *h)
             draw(SAVE + 12, tick % 89, &p);
         }
     }
-    says = h->note ? notes[h->note & 3] : h->load && h->slot > 2 ? "A: Beginnen   B: Zur\xfc" "ck" : h->load ? kh_save_slots[h->slot].state == 1 ? "A: Laden   B: Zur\xfc" "ck\nX: Spielstand l\xf6" "schen"
-                                                  : kh_save_slots[h->slot].state ? "B: Zur\xfc" "ck\nX: Spielstand l\xf6" "schen" : "B: Zur\xfc" "ck" : h->save == 1 ? help[h->entry] : kh_save_slots[h->slot].state ? "A: Hier speichern   B: Zur\xfc" "ck\nX: Spielstand l\xf6" "schen"
-                                                                                                   : "A: Hier speichern   B: Zur\xfc" "ck";
+    {
+        const int used = kh_save_slots[h->slot].state;
+        const char *const back = L("B: Zur\xfc" "ck", "B: Back"), *const erase = L("B: Zur\xfc" "ck\nX: Spielstand l\xf6" "schen", "B: Back\nX: Delete save");
+        says = h->note ? notes[h->note & 3]
+             : h->load && h->slot > 2 ? L("A: Beginnen   B: Zur\xfc" "ck", "A: Start   B: Back")
+             : h->load ? used == 1 ? L("A: Laden   B: Zur\xfc" "ck\nX: Spielstand l\xf6" "schen", "A: Load   B: Back\nX: Delete save") : used ? erase : back
+             : h->save == 1 ? help[h->entry]
+             : used ? L("A: Hier speichern   B: Zur\xfc" "ck\nX: Spielstand l\xf6" "schen", "A: Save here   B: Back\nX: Delete save")
+                    : L("A: Hier speichern   B: Zur\xfc" "ck", "A: Save here   B: Back");
+    }
     letters(says, 82, 160, 0.95f, h->note == 2 ? 0x80302080u : 0x80808080u);
     if (h->ask) {
         block(-32, 0, 288, 192, 0x00000068u);
@@ -1273,16 +1285,17 @@ void kh_hud_draw(const KhHud *h, const uint16_t *text, int fresh)
     }
     if (h->menu) menu_front(h);
     if (h->over) {
-        static const char *const over[3] = {"Fortsetzen", "R\xfc" "ckzug", ""};
-        static const char *const easier[3] = {"Fortsetzen", "Vereinfachen", "R\xfc" "ckzug"};
-        static const char *const answers[2] = {"Ja", "Nein"};
-        static const char *const scene[2] = {"Fortsetzen", "Szene \xfc" "berspringen"};
-        if (h->prompt == 2) middle("Bist du sicher?", 128, 98, 0x80808080u);
-        static const char *const title[5] = {"Pause", "Speicherpunkt", "Gespeichert", "Fehler", "Kein Platz frei"};
-        static const char *const saving[2] = {"Speichern", "Nicht speichern"}, *const fine[1] = {"Weiter"};
+        const char *const on = L("Fortsetzen", "Continue"), *const quit = L("R\xfc" "ckzug", "Retreat");
+        const char *const over[3] = {on, quit, ""};
+        const char *const easier[3] = {on, L("Vereinfachen", "Make it easier"), quit};
+        const char *const answers[2] = {L("Ja", "Yes"), L("Nein", "No")};
+        const char *const scene[2] = {on, L("Szene \xfc" "berspringen", "Skip Scene")};
+        if (h->prompt == 2) middle(L("Bist du sicher?", "Are you sure?"), 128, 98, 0x80808080u);
+        const char *const title[5] = {"Pause", L("Speicherpunkt", "Save Point"), L("Gespeichert", "Saved"), L("Fehler", "Error"), L("Kein Platz frei", "No free slot")};
+        const char *const saving[2] = {L("Speichern", "Save"), L("Nicht speichern", "Don't save")}, *const fine[1] = {L("Weiter", "OK")};
         if (h->prompt >= 3) pause_band(title[h->prompt - 3], 128, 58);
-        if (h->prompt == 6) middle("Der Spielstand wurde nicht geschrieben.", 128, 74, 0x80808080u);
-        if (h->prompt == 7) middle("Bitte im Schloss speichern.", 128, 74, 0x80808080u);
+        if (h->prompt == 6) middle(L("Der Spielstand wurde nicht geschrieben.", "The save was not written."), 128, 74, 0x80808080u);
+        if (h->prompt == 7) middle(L("Bitte im Schloss speichern.", "Please save at the castle."), 128, 74, 0x80808080u);
         capsules(h->prompt >= 5 ? fine : h->prompt == 4 ? saving : h->prompt == 3 ? scene : h->prompt == 2 ? answers : h->prompt ? easier : over,
                  h->over, h->entry, h->prompt >= 3 ? 88 : 120);
     }

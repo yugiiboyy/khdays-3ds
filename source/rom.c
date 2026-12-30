@@ -15,6 +15,7 @@
 
 static int rom = -1;
 static u8 header[0x200];
+static int us_card;
 static u8 *table; /* die Overlay-Tabelle, umgerechnet */
 static u32 table_at, table_size;
 static u32 homes[KHDAYS_ENEMY_OVERLAY_LAST + 1];
@@ -100,10 +101,12 @@ int khdays_rom_init(void)
         return 0;
     }
     raw_read(0, header, sizeof(header));
-    if (memcmp(header + 12, "YKGP", 4) != 0) {
-        kh_log("Falsches Spiel (%.4s): noetig ist die EU-Version YKGP", header + 12);
+    us_card = memcmp(header + 12, "YKGE", 4) == 0 && header[0x1e] == 0;
+    if (!us_card && memcmp(header + 12, "YKGP", 4) != 0) {
+        kh_log("Falsches Spiel (%.4s): noetig ist die EU-Version YKGP oder die US-Version YKGE", header + 12);
         return 0;
     }
+    kh_log("Spiel: %.4s", header + 12);
     memcpy(&table_at, header + 0x50, 4);
     memcpy(&table_size, header + 0x54, 4);
     table = malloc(table_size);
@@ -113,6 +116,11 @@ int khdays_rom_init(void)
     raw_read(table_at, table, table_size);
     for (u32 at = 0; at + 32 <= table_size; at += 32) {
         u32 *e = (u32 *)(table + at);
+        if (us_card) { /* die US-Fassung ist dasselbe Programm, nur 0x20 tiefer (rom.h) */
+            e[1] += KHDAYS_US_SHIFT;
+            if (e[4] != 0) e[4] += KHDAYS_US_SHIFT;
+            if (e[5] != 0) e[5] += KHDAYS_US_SHIFT;
+        }
         const u32 id = e[0], home = e[1];
         u32 place = home;
         if (id >= KHDAYS_ENEMY_OVERLAY_FIRST && id <= KHDAYS_ENEMY_OVERLAY_LAST) {
@@ -253,8 +261,8 @@ void khdays_rom_reader_read(KhdaysRomReader *reader, u32 offset, u8 *destination
 }
 
 const u8 *khdays_rom_header(void) { return header; }
-int khdays_rom_is_us(void) { return 0; }
-int khdays_rom_language(int language) { return language; }
+int khdays_rom_is_us(void) { return us_card; }
+int khdays_rom_language(int language) { return us_card && language != 1 && language != 2 ? 1 : language; } /* US: nur Englisch und Franzoesisch */
 u32 khdays_rom_overlay_home(int id) { return id >= 0 && id <= KHDAYS_ENEMY_OVERLAY_LAST ? homes[id] : 0; }
 
 void khdays_rom_read(u32 offset, u8 *destination, u32 size)

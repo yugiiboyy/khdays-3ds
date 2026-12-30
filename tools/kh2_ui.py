@@ -3,7 +3,7 @@ python tools/kh2_ui.py <iso> <days.nds> <Ordner der KH2-Schrift> <ffmpeg> <.../k
 ui.bin: "KHU1", Zahl der Bilder, Zahl der Folgen; je Bild u16 Breite, Hoehe und RGBA8 (Zeilen von oben);
 je Folge u16 Kennung, Bilder, Ruecksprung, 0; je Bild s16 dx, dy, u16 Flaechen, 0; je Flaeche u8 Mischung, Bildnummer, 0, 0
 und vier Ecken f32 x, y, u, v, u8 rgba (128 = 1).
-Dahinter 256 Vorschuebe der KH2-Schrift in Vierteln (Bild 6, Zellen von 32 x 32) und die Zeilen von root_de.s als Latin-1: Zahl, dann je
+Dahinter 256 Vorschuebe der KH2-Schrift in Vierteln (Bild 6, Zellen von 32 x 32) und die Zeilen von root_de.s oder root_en.s als Latin-1: Zahl, dann je
 u8 Laenge und Text."""
 import os, struct, sys
 from pathlib import Path
@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "khdays-port/tools"
 from decompress_data import decompress_nitro  # noqa: E402
 from kh2_seq import U, Image, Seq, bar, part  # noqa: E402
 from kh2img import Kh2  # noqa: E402
+import language  # noqa: E402
 
 FACE_WIDE = 1.57  # Bild 170 x 256, gezeigt mit 37 x 83
 COMMAND = [2, 3, 10, 11, 17, 23, 24, 30, 37, 39, 40, 41, 42, 43, 48, 49, 51, 57, 58, 60, 53, 54, 56, 61, 62, 64, 65, 66] + list(range(89, 99))
@@ -85,9 +86,9 @@ class Kh2Letters:
         code = {}
         exec(compile(ast.Module([n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "international_map"], []), "kh2_fonts", "exec"), code)
         slots = code["international_map"]()
-        raw = subprocess.run([ff, "-v", "error", "-i", folder / "remastered/msg/gr/fontimage.bar/GR_fontimage_bar0.png", "-f", "rawvideo", "-pix_fmt",
+        raw = subprocess.run([ff, "-v", "error", "-i", folder / f"remastered/msg/{language.KH2}/fontimage.bar/{language.KH2.upper()}_fontimage_bar0.png", "-f", "rawvideo", "-pix_fmt",
                               "rgba", "-"], capture_output=True, check=True).stdout
-        widths = part((folder / "original/msg/gr/fontinfo.bar").read_bytes(), 2, "sys")
+        widths = part((folder / f"original/msg/{language.KH2}/fontinfo.bar").read_bytes(), 2, "sys")
         W, cw, ch = 1024, 36, 48
         cover = lambda s, x, y: raw[4 * (((s // 28) * ch + y) * W + (s % 28) * cw + x) + 3] if 0 <= x < cw and 0 <= y < ch else 0
         e = [y for y in range(ch) if any(cover(slots[69], x, y) > 128 for x in range(cw))]
@@ -172,7 +173,7 @@ def main():
     pause = k.get("menu/fm/pause.2ld")
     z, plan = part(pause, 29, "paus"), part(pause, 28, "paus")
     images += [letters, Image(z[U("<I", z, 16)[0]:])]
-    wide = Path(sys.argv[3], "original/menu/gr/save.2ld")  # die PC-Fassung hat den Rahmen fuer breite Bildschirme
+    wide = Path(sys.argv[3], f"original/menu/{language.KH2}/save.2ld")  # die PC-Fassung hat den Rahmen fuer breite Bildschirme
     save = wide.read_bytes() if wide.exists() else k.get("menu/fm/save.2ld")
     z, slots = part(save, 29, "save"), part(save, 28, "save")
     images.append(Image(z[U("<I", z, 16)[0]:]))
@@ -193,7 +194,7 @@ def main():
         out += struct.pack("<2H", i.w, i.h) + i.rgba
     for n, b in clips:
         out += struct.pack("<H", n) + b
-    text = lines(rom.get("UI/cm/str/root_de.s.z"))
+    text = lines(rom.get(f"UI/cm/str/root_{language.LANG}.s.z"))
     out += bytes(letters.advance) + bytes((len(text),)) + b"".join(bytes((len(t),)) + t for t in text)
     for d in sys.argv[5:]:
         Path(d, "ui.bin").write_bytes(out)

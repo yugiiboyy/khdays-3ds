@@ -75,6 +75,7 @@ def select_hooks():
     """Behaelt nur Eingriffe, die der Kern des Ports braucht. PC-Extras (Menues, Mods, Netz, Skripte) entfallen."""
     core = defined_functions(["hal", "runtime/core", "runtime/display", "runtime/sound", "sound"])
     dropped = []
+    captured["hooks"] = dict(prepare.HOOKS) # finish() holt sich daraus Figuren und Kamera wieder
     for table in (prepare.HOOKS, prepare.FILE_HOOKS):
         for key in list(table):
             need = set()
@@ -151,6 +152,7 @@ def put(target: Path, text: str):
 
 def finish():
     """Nacharbeit an build/gen; laeuft auch allein (--fix), ohne die lange Aufbereitung."""
+    hooks = captured.get("hooks", prepare.HOOKS)
     shifted_headers()
     files = {line.split(": ")[0] for line in (OUT / "literals_left.txt").read_text(encoding="utf-8").splitlines() if line}
     changed = 0
@@ -242,7 +244,7 @@ def finish():
                 "      khdays_origin_loaded(file.top, file.bottom, buf, buf != 0 ? size : 0, compressed != 0); }\n" + before))
             changed += 1
     # Die Eingriffe fuer KH2-Figuren aus prepare.HOOKS, falls build/gen aelter ist als deren Auswahl in select_hooks
-    for key, changes in prepare.HOOKS.items():
+    for key, changes in hooks.items():
         for before, after in changes:
             if "khdays_models_" not in after:
                 continue
@@ -262,7 +264,7 @@ def finish():
     wanted = re.compile(r"\b(?:khdays_kh2_camera_(?:follow|held|lock|commit|frame)|khdays_controls_move_(?:heading|rate|anim))\b")
     names = {"Ov002_Camera_UpdateFollow", "Ov002_TickCamera", "Ov002_ReaimActor", "Ov002_TickCameraTransition",
              "Ov022_HeadingFromHeldDpad", "Ov022_SteerIdleByAim"}
-    left = [(before, after) for changes in prepare.HOOKS.values() for before, after in changes if wanted.search(after)]
+    left = [(before, after) for changes in hooks.values() for before, after in changes if wanted.search(after)]
     for name in sorted(names):
         targets = list((OUT / "src").rglob(name + ".c"))
         if len(targets) != 1:

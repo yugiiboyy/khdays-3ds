@@ -1,8 +1,16 @@
 # Days für New 3DS: Aufbau und Bau
 
-Die Basisprojekte `khdays-decomp` und `khdays-port` liegen als Ordner neben diesem Repo (Versionen: README).
+## Mit dem Builder
 
-## Bauen (Windows, devkitPro, Python 3)
+`Builder.cmd` öffnet das Fenster (`builder/window.ps1`), die Arbeit macht `builder/build.py`. Ohne Fenster: `python builder/build.py auftrag.json`, der Aufbau der Datei steht oben in `build.py`. Der Builder arbeitet nur in seinem Arbeitsordner: Quellen der Grundprojekte, Zwischenstände, `builder.log` und das Ergebnis `SD/3ds/khdays`. In `schritte/` steht, woraus jeder fertige Schritt gemacht ist; ändert sich nichts daran, wird er übersprungen.
+
+Sprache: Die Umwandler lesen `KHDAYS_LANG` (`de` oder `en`, `tools/language.py`), das Spiel `sprache` aus `optionen.txt`. Beides muss zusammenpassen.
+
+US-Fassung (YKGE): dasselbe Programm wie die EU-Fassung, nur ab 0x02000c20 um 0x20 tiefer. `source/rom.c` verschiebt die Overlay-Tabelle, `source/start.c` das Hauptmodul. Geprüft nur mit einer entsprechend umgebauten EU-Kopie.
+
+## Von Hand
+
+Neben diesem Repo liegt der Ordner `khdays-port` (https://github.com/Yokimitsuro/khdays-port, Commit 2037f79a171524eafcf40a1d641b16da14667a64), darin unter `external/khdays-decomp` das Untermodul (Commit 93535afd7ca082f3d856bbf1cadae65be16d44ba). Vorher `build/tmp` anlegen.
 
 Alles im Ordner dieses Repos, in einer Bash mit `C:/devkitPro/msys2/usr/bin` im Pfad:
 
@@ -21,7 +29,7 @@ Optional als CIA: `MAKEROM=<Pfad zu makerom> sh cia.sh` baut `build/khdays.cia`.
 
 `python tools/kh2_pack.py <eigene KH2-FM-ISO> <SD>/3ds/khdays/kh2` holt Figuren und Bewegungen aus der ISO. Fehlt der Ordner, zeigt das Spiel seine eigenen Figuren. `--stoff` legt Stoffeinstellungen dazu, das ist ungetestet.
 
-Weitere Umwandler, Aufruf jeweils in der ersten Zeile der Datei: `kh2_ui.py` (Menüteile und Schrift), `kh2_tones.py` (Menüklänge), `kh_faces.py` (Köpfe für die Lebensleiste), `kh2_mouths.py` (Mundbewegungen), `voices.py` (Stimmen der Tagebuchseiten), `film_ends.py` (schwarze Enden der Videos kürzen, danach neu bauen).
+Weitere Umwandler, Aufruf jeweils in der ersten Zeile der Datei: `kh2_ui.py` (Menüteile und Schrift), `kh2_tones.py` (Menüklänge), `kh_faces.py` (Köpfe für die Lebensleiste), `kh2_mouths.py` (Mundbewegungen), `voices.py` (Stimmen der Tagebuchseiten), `title_hd.py` (Titelbild), `scene_table.py` mit Videos als Quelle, `subtitles.py` (Untertitel), `roxas_twin.py` (fehlende Bewegungen mit zwei Schlüsselschwertern), `film_ends.py` (schwarze Enden der Videos kürzen, danach neu bauen).
 
 ## Aufbau
 

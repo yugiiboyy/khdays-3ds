@@ -104,7 +104,7 @@ void kh_log(const char *format, ...)
 
 static void wait_and_exit(void)
 {
-    puts("\nSTART: beenden\nProtokoll: sdmc:/3ds/khdays/log.txt");
+    puts("\nSTART: beenden / quit\nProtokoll / log: sdmc:/3ds/khdays/log.txt");
     if (log_file != NULL) {
         kh_log_flush();
         fclose(log_file);
@@ -129,7 +129,7 @@ void kh_fatal(const char *format, ...)
         kh_picture_on = 0;
         consoleInit(GFX_BOTTOM, NULL);
     }
-    puts("\nAngehalten:");
+    puts("\nAngehalten / Stopped:");
     va_start(args, format);
     say(format, args);
     va_end(args);
@@ -170,7 +170,7 @@ static void on_exception(ERRF_ExceptionInfo *info, CpuRegisters *r)
     if ((r->sp & 3) == 0 && r->sp >= 0x08000000u && r->sp < 0x10000000u) {
         kh_trace("Aufrufe", (const u32 *)r->sp, 256);
     }
-    kh_fatal("Bitte ein Foto davon und die Datei log.txt");
+    kh_fatal("Bitte ein Foto davon und die Datei log.txt\nPlease take a photo and keep log.txt");
 }
 
 void kh_port_exit(int code) { kh_fatal("Ein uebernommener Teil hat angehalten (Code %d), Grund: letzte Zeile in log.txt", code); }
@@ -186,54 +186,88 @@ static void profile_tick(void *unused)
 }
 
 extern int kh_camera_angle; /* camera.c */
+extern int kh_language;     /* services.c */
 /* sdmc:/3ds/khdays/optionen.txt; fehlt sie, wird sie mit den Vorgaben angelegt. */
 static void read_options(void)
 {
     static const char path[] = "sdmc:/3ds/khdays/optionen.txt";
-    struct { const char *name; int *value, most; const char *help; } all[] = {
-        {"breitbild", &kh_video.wide, 1, "3D ueber den ganzen oberen Bildschirm (1 an, 0 aus)"},
-        {"weiche_texturen", &kh_video.smooth, 1, "Texturen weichzeichnen (1 an, 0 aus)"},
-        {"kantenglaettung", &kh_video.aa, 2, "0 aus, 1 doppelte Breite, 2 auch doppelte Hoehe (nur bei freier Leistung)"},
-        {"figuren_licht", &kh_video.figures, 200, "Helligkeit der KH2-Figuren in Prozent (100 bis 200)"},
-        {"kamera_winkel", &kh_camera_angle, 60, "Bildwinkel beim Spielen in Grad, 60 = wie auf dem DS (40 bis 60)"},
-        {"kh2_kampf", &kh_kh2_combat, 1, "Kampf nach Art von Kingdom Hearts II (1 an, 0 aus)"},
-        {"lauf_tempo", &kh_run_speed, 200, "Lauftempo von Roxas in Prozent, 100 = wie in KH2 (100 bis 200)"},
-        {"kampf_tempo", &kh_fight_speed, 200, "Tempo von Schlaegen und Rolle in Prozent, 100 = wie auf dem DS (100 bis 200)"},
-        {"klettern", &kh_climb, 1, "Roxas haelt sich an Kanten fest und klettert hoch (1 an, 0 aus)"},
-        {"speicherpunkt", &kh_save_points, 1, "Portale am Boden heilen und bieten das Speichern an (1 an, 0 aus)"},
-        {"stoff", &kh_cloth, 1, "Maentel und Schluesselanhaenger schwingen mit (1 an, 0 aus)"},
-        {"zwei_schwerter", &kh_two_blades, 1, "Roxas kaempft von Anfang an mit zwei Schluesselschwertern (1 an, 0 nur wo Days es vorsieht)"},
-        {"stellungsspiel", &kh_reversal, 2, "Reaktionskommando Stellungsspiel: 0 aus, 1 nur Daemmerlinge wie in KH2, 2 alle Gegner"},
-        {"weiche_bewegungen", &kh_soft_moves, 1, "Weiche Uebergaenge zwischen Roxas' Bewegungen (1 an, 0 aus)"},
-        {"kombo_laenge", &kh_combo_more, 3, "Schlaege mehr je Kombo (0 bis 3)"},
-        {"kh2_anzeige", &kh_kh2_hud, 1, "Kommandomenue und Lebensleiste aus Kingdom Hearts II (1 an, 0 aus)"},
-        {"kh2_kamera", &kh_kh2_camera, 1, "Kamera und Laufen nach Kingdom Hearts II, C-Stick dreht (1 an, 0 aus)"},
-        {"kh2_modelle", &kh_kh2_models, 1, "Figuren aus Kingdom Hearts II, wenn der Ordner kh2 da ist (1 an, 0 aus)"},
-        {"hd_szenen", &kh_hd_scenes, 1, "Zwischenszenen als HD-Video aus dem Ordner video (1 an, 0 aus)"},
-        {"hd_videos", &kh_hd_videos, 1, "Filme aus dem Ordner video statt der des DS (1 an, 0 aus)"},
-        {"untertitel", &kh_subtitles, 1, "Deutsche Untertitel in den HD-Videos (1 an, 0 aus)"},
-        {"schatten", &kh_shadows, 1, "Bewegte Schatten der Figuren (1 an, 0 die runden wie auf dem DS)"},
-        {"fps_anzeige", &kh_show_fps, 1, "Kleine FPS-Anzeige auf dem Touchscreen (1 an, 0 aus)"},
-        {"kh2_schrift", &kh_hd_text, 1, "Texte mit der Schrift aus KH2 (1 an, 0 wie auf dem DS)"},
+    struct { const char *name; int *value, most; const char *help, *english; } all[] = {
+        {"sprache", &kh_language, 5, "Language: 0 = by the game card, 1 English, 2 Francais, 3 Deutsch, 4 Italiano, 5 Espanol", NULL},
+        {"breitbild", &kh_video.wide, 1, "3D ueber den ganzen oberen Bildschirm (1 an, 0 aus)",
+         "3D across the whole top screen (1 on, 0 off)"},
+        {"weiche_texturen", &kh_video.smooth, 1, "Texturen weichzeichnen (1 an, 0 aus)",
+         "Smooth textures (1 on, 0 off)"},
+        {"kantenglaettung", &kh_video.aa, 2, "0 aus, 1 doppelte Breite, 2 auch doppelte Hoehe (nur bei freier Leistung)",
+         "Anti-aliasing: 0 off, 1 double width, 2 also double height (only when there is time left)"},
+        {"figuren_licht", &kh_video.figures, 200, "Helligkeit der KH2-Figuren in Prozent (100 bis 200)",
+         "Brightness of the KH2 characters in percent (100 to 200)"},
+        {"kamera_winkel", &kh_camera_angle, 60, "Bildwinkel beim Spielen in Grad, 60 = wie auf dem DS (40 bis 60)",
+         "Field of view in degrees, 60 = as on the DS (40 to 60)"},
+        {"kh2_kampf", &kh_kh2_combat, 1, "Kampf nach Art von Kingdom Hearts II (1 an, 0 aus)",
+         "Combat in the style of Kingdom Hearts II (1 on, 0 off)"},
+        {"lauf_tempo", &kh_run_speed, 200, "Lauftempo von Roxas in Prozent, 100 = wie in KH2 (100 bis 200)",
+         "Running speed of Roxas in percent, 100 = as in KH2 (100 to 200)"},
+        {"kampf_tempo", &kh_fight_speed, 200, "Tempo von Schlaegen und Rolle in Prozent, 100 = wie auf dem DS (100 bis 200)",
+         "Speed of attacks and dodge roll in percent, 100 = as on the DS (100 to 200)"},
+        {"klettern", &kh_climb, 1, "Roxas haelt sich an Kanten fest und klettert hoch (1 an, 0 aus)",
+         "Roxas grabs ledges and climbs up (1 on, 0 off)"},
+        {"speicherpunkt", &kh_save_points, 1, "Portale am Boden heilen und bieten das Speichern an (1 an, 0 aus)",
+         "Portals on the ground heal and offer to save (1 on, 0 off)"},
+        {"stoff", &kh_cloth, 1, "Maentel und Schluesselanhaenger schwingen mit (1 an, 0 aus)",
+         "Coats and keychains swing (1 on, 0 off)"},
+        {"zwei_schwerter", &kh_two_blades, 1, "Roxas kaempft von Anfang an mit zwei Schluesselschwertern (1 an, 0 nur wo Days es vorsieht)",
+         "Roxas fights with two Keyblades from the start (1 on, 0 only where Days does it)"},
+        {"stellungsspiel", &kh_reversal, 2, "Reaktionskommando Stellungsspiel: 0 aus, 1 nur Daemmerlinge wie in KH2, 2 alle Gegner",
+         "Reaction command Reversal: 0 off, 1 only Dusks as in KH2, 2 all enemies"},
+        {"weiche_bewegungen", &kh_soft_moves, 1, "Weiche Uebergaenge zwischen Roxas' Bewegungen (1 an, 0 aus)",
+         "Smooth transitions between the motions of Roxas (1 on, 0 off)"},
+        {"kombo_laenge", &kh_combo_more, 3, "Schlaege mehr je Kombo (0 bis 3)",
+         "Additional attacks per combo (0 to 3)"},
+        {"kh2_anzeige", &kh_kh2_hud, 1, "Kommandomenue und Lebensleiste aus Kingdom Hearts II (1 an, 0 aus)",
+         "Command menu and HP gauge of Kingdom Hearts II (1 on, 0 off)"},
+        {"kh2_kamera", &kh_kh2_camera, 1, "Kamera und Laufen nach Kingdom Hearts II, C-Stick dreht (1 an, 0 aus)",
+         "Camera and movement of Kingdom Hearts II, the C-Stick turns it (1 on, 0 off)"},
+        {"kh2_modelle", &kh_kh2_models, 1, "Figuren aus Kingdom Hearts II, wenn der Ordner kh2 da ist (1 an, 0 aus)",
+         "Characters of Kingdom Hearts II if the folder kh2 is there (1 on, 0 off)"},
+        {"hd_szenen", &kh_hd_scenes, 1, "Zwischenszenen als HD-Video aus dem Ordner video (1 an, 0 aus)",
+         "Cutscenes as HD videos from the folder video (1 on, 0 off)"},
+        {"hd_videos", &kh_hd_videos, 1, "Filme aus dem Ordner video statt der des DS (1 an, 0 aus)",
+         "Movies from the folder video instead of those of the DS (1 on, 0 off)"},
+        {"untertitel", &kh_subtitles, 1, "Untertitel in den HD-Videos (1 an, 0 aus)",
+         "Subtitles in the HD videos (1 on, 0 off)"},
+        {"schatten", &kh_shadows, 1, "Bewegte Schatten der Figuren (1 an, 0 die runden wie auf dem DS)",
+         "Moving shadows of the characters (1 on, 0 round ones as on the DS)"},
+        {"fps_anzeige", &kh_show_fps, 1, "Kleine FPS-Anzeige auf dem Touchscreen (1 an, 0 aus)",
+         "Small FPS display on the touch screen (1 on, 0 off)"},
+        {"kh2_schrift", &kh_hd_text, 1, "Texte mit der Schrift aus KH2 (1 an, 0 wie auf dem DS)",
+         "Texts in the font of KH2 (1 on, 0 as on the DS)"},
     };
-    char line[96], name[32];
+    char line[160], name[32];
     int value;
+    const int most = (int)(sizeof(all) / sizeof(all[0]));
+    u32 seen = 0;
     FILE *f = fopen(path, "r");
     if (f == NULL) {
         f = fopen(path, "w");
-        for (int i = 0; f != NULL && i < (int)(sizeof(all) / sizeof(all[0])); ++i) {
-            fprintf(f, "%s=%d   # %s\n", all[i].name, *all[i].value, all[i].help);
-        }
     } else {
         while (fgets(line, sizeof(line), f) != NULL) {
             if (sscanf(line, " %31[a-z_0-9] = %d", name, &value) == 2) {
-                for (int i = 0; i < (int)(sizeof(all) / sizeof(all[0])); ++i) {
-                    if (strcmp(name, all[i].name) == 0 && value >= 0 && value <= all[i].most) *all[i].value = value;
+                for (int i = 0; i < most; ++i) {
+                    if (strcmp(name, all[i].name) != 0) continue;
+                    seen |= 1u << i;
+                    if (value >= 0 && value <= all[i].most) *all[i].value = value;
                 }
             }
         }
+        fclose(f);
+        f = seen + 1 == 1u << most ? NULL : fopen(path, "a"); /* was in einer aelteren Datei fehlt, kommt dazu */
     }
     if (f != NULL) {
+        if (seen != 0) fputs("\n", f);
+        for (int i = 0; i < most; ++i) {
+            if (!(seen >> i & 1)) fprintf(f, "%s=%d   # %s\n", all[i].name, *all[i].value,
+                                               all[i].english != NULL && kh_language != 0 && kh_language != 3 ? all[i].english : all[i].help);
+        }
         fclose(f);
     }
 }
@@ -266,7 +300,7 @@ int main(void)
         kh_fatal("Der Speicher des DS liess sich nicht anlegen");
     }
     if (!khdays_rom_init()) {
-        kh_fatal("Bitte die eigene EU-Datei nach sdmc:/3ds/khdays/days.nds kopieren");
+        kh_fatal("days.nds fehlt oder ist nicht die EU- oder USA-Fassung.\ndays.nds is missing or neither the EU nor the USA copy.\nsdmc:/3ds/khdays/days.nds");
     }
     kh_mods_init();
     kh_display_init();

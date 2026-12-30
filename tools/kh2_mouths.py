@@ -14,7 +14,7 @@ WHO = {0: "e_ala_hb", 1: "e_axe_hb r_axe_hb axel axel_h", 4: "e_bel_hb", 9: "e_d
 
 
 def portraits():
-    src = (HERE.parent / "khdays-decomp/src/overlays/scenes/ov002_field/data/ov002_panel_groups.c").read_text()
+    src = (HERE.parent / "khdays-port/external/khdays-decomp/src/overlays/scenes/ov002_field/data/ov002_panel_groups.c").read_text()
     pairs = [0] + [int(x) for x in re.findall(r"\d+", src[src.index("data_ov002_0207deba[357]"):].split("{", 1)[1].split("}")[0])]
     out = {}
     for i, g in zip(pairs[::2], pairs[1::2]):
