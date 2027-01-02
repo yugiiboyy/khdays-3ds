@@ -24,7 +24,8 @@ static u32 fast_until; /* zweite Zahl in an.txt: bis zu diesem Bild ungezeichnet
 extern int kh_fast;
 extern u64 kh_idle_ticks;
 extern unsigned khdays_vram_generation;
-extern void kh_clock_skip(u64 ticks);
+extern void kh_clock_skip(u64 ticks), kh_clock_owe(u64 ticks);
+extern u64 kh_caught_up;
 
 /* Der Zustand, zu dem ein Bild gehoert. */
 static struct Job {
@@ -228,6 +229,48 @@ static int title_ready(void)
            *(const volatile int *)(p + 0x4c3c) == 1;
 }
 
+/* Ueberblenden: das Spiel nimmt mit DISPCAPCNT das Bild auf, mischt es in den folgenden mit dem neuen und zeigt dabei die
+ * Speicherbank statt des Werks (DISPCNT 2). Hier wird das Werk weiter gezeichnet, und der Grafikchip mischt. */
+static void step_mix(void)
+{
+    volatile u32 *const capture = (volatile u32 *)(khdays_io_host + 0x64);
+    const u32 c = *capture;
+    const int bank = (*(const u32 *)khdays_io_host >> 16 & 3) == 2;
+    static int taken; /* so viele Bilder gilt die Aufnahme noch, bis das Mischen beginnt */
+    taken -= taken > 0;
+    if (c >> 31) {
+        const int eva = (int)(c & 31) > 16 ? 16 : (int)(c & 31), both = (c >> 30 & 1) && eva < 16;
+        *capture = c & 0x7fffffffu;
+        if (!both) {
+            if ((c >> 24 & 1) == 0 && (*(const u16 *)(khdays_io_host + 0x304) & 0x8000) && (c >> 30 & 1)) {
+                kh_mix_grab = 1;
+                kh_mix_keep = 1;
+                kh_mix = bank;
+                taken = 10;
+#ifdef KH_MIX_TRACE
+                kh_log("Mischen: Aufnahme %08lx, Bank %d", c, bank);
+#endif
+            }
+        } else {
+            if (!kh_mix && taken == 0) {
+                kh_mix_grab = 1;
+                kh_mix_keep = 1;
+            }
+            kh_mix = 1;
+            kh_mix_keep *= (float)(16 - eva) / 16.0f;
+#ifdef KH_MIX_TRACE
+            kh_log("Mischen: %d von 16, Bank %d, Rest %.2f", eva, bank, (double)kh_mix_keep);
+#endif
+        }
+    } else {
+        if (bank && taken > 0) kh_mix = 1;
+        if (!bank) {
+            kh_mix = 0;
+            kh_mix_keep = 1;
+        }
+    }
+}
+
 static void start_picture(void)
 {
     pending = 0;
@@ -237,6 +280,7 @@ static void start_picture(void)
         kh_2d_wait();
     }
     memcpy(job.io, khdays_io_host, sizeof(job.io));
+    if (kh_mix && (*(const u32 *)job.io >> 16 & 3) == 2) *(u32 *)job.io ^= 3u << 16;
     memcpy(job.palette, (const void *)0x0d000000, sizeof(job.palette));
     memcpy(job.oam, (const void *)0x0f000000, sizeof(job.oam));
     job.in.io = job.io;
@@ -480,6 +524,7 @@ void khdays_display_vblank(u32 frame)
     u64 began = svcGetSystemTick(), took;
     test_mode();
     count_fps();
+    step_mix();
     extern int kh_gpu_release(void);
     const int released = kh_gpu_release();
     kh_display_idle();
@@ -503,7 +548,7 @@ void khdays_display_vblank(u32 frame)
         shown_b.fresh |= unshown[1];
         extern int kh_fade_in;
         const int all = kh_test_step != 0 || kh_display_again || kh_fade_in > 0;
-        const int draw_a = all || shown_a.fresh || sum_a != shown_sum[0] || shown_hud.menu || shown_hud.over;
+        const int draw_a = all || kh_mix && kh_mix_keep < 1 || shown_a.fresh || sum_a != shown_sum[0] || shown_hud.menu || shown_hud.over;
         const int draw_b = all || shown_b.fresh || sum_b != shown_sum[1];
         ++kh_hud_tick;
         /* Neues 3D kommt nur jedes zweite Bild. Aendert sich dazwischen nur das 2D, wartet es die 1/60 s bis zum naechsten
@@ -563,6 +608,7 @@ void khdays_display_vblank(u32 frame)
         halted += took - 4 * (u64)CPU_TICKS_PER_MSEC;
         ++halts;
         kh_clock_skip(took - 4 * (u64)CPU_TICKS_PER_MSEC);
+        if (took < 60 * (u64)CPU_TICKS_PER_MSEC) kh_clock_owe(took - 4 * (u64)CPU_TICKS_PER_MSEC); /* clock.c holt es auf */
     }
     if (drawn + busy + quiet >= (kh_test_step != 0 ? 20u : 300u)) {
         const double n = drawn + busy + quiet;
@@ -587,8 +633,9 @@ void khdays_display_vblank(u32 frame)
             kh_log("Speicher: Heap %lu KB belegt, Grafikspeicher %lu KB frei", heap, linear);
             memset(kh_model_ticks, 0, sizeof(kh_model_ticks));
         }
-        kh_log("Takt: %lu Bilder ausgefallen, 2D %lu mal spaeter (%lu verworfen), Uhr %lu mal angehalten (%.0f ms), laengster VBlank %.1f ms", kh_vblanks_lost, late, torn, halts,
-               MS(halted), MS(longest));
+        kh_log("Takt: %lu Bilder ausgefallen, 2D %lu mal spaeter (%lu verworfen), Uhr %lu mal angehalten (%.0f ms), laengster VBlank %.1f ms, aufgeholt %.0f ms", kh_vblanks_lost, late, torn, halts,
+               MS(halted), MS(longest), MS(kh_caught_up));
+        kh_caught_up = 0;
         kh_vblanks_lost = halts = late = torn = 0;
         halted = longest = 0;
         kh_geometry_ticks = 0;

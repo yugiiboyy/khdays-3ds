@@ -23,16 +23,20 @@ Taken in the Azahar emulator with version 21. Models, menus and font are convert
 ## What it does
 
 - Runs the game natively: 3D on the 3DS GPU, 2D on a second CPU core, 800 pixel wide output on the top screen
-- Optional KH2-style combat for Roxas: buffered inputs, dodge roll, guard, reaction commands, air recovery, ledge climbing, adjustable speed
+- Optional KH2-style combat for Roxas (dodge roll, guard and glide from the start, or only with the panels of Days): buffered inputs, dodge roll, guard, reaction commands, air recovery, ledge climbing, adjustable speed
 - Portals in missions heal and work as save points; one save menu everywhere
-- Coats and keychains that swing, moving shadows, softer transitions between motions
+- Coats and keychains that swing (calm, lively or off), moving shadows, softer transitions between motions
 - Mission Mode over the local wireless of the 3DS (experimental)
 - Optional KH2-style camera, target lock and D-pad command menu
 - Can use character models, motions, menus and font converted from **your own** KH2 Final Mix copy
 - Can play HD cutscenes with subtitles and an HD title screen converted from **your own** PC copy of HD 1.5+2.5
 - Asks before skipping a cutscene, small FPS counter on the touch screen
 - English and German menus
-- All of it can be switched off in `3ds/khdays/optionen.txt` on the SD card (created on the first start; `sprache` is the language)
+- All of it can be switched off in `3ds/khdays/optionen.txt` on the SD card (created on the first start; `sprache` is the language). The most asked for:
+  - `kh2_kampf`: KH2-style combat, 1 on, 0 off
+  - `kh2_faehigkeiten`: 1 gives dodge roll, guard, glide and air recovery from the start, 0 only once you have the panels. The input buffer and the combat flow stay.
+  - `stoff`: coats and keychains, 0 stiff, 1 calm, 2 lively
+  - `kh2_modelle`: KH2 characters, 1 on, 0 the originals of Days
 
 Not included: Download Play, old 3DS support, Drive Forms. Enemies behave as in Days.
 
@@ -70,7 +74,7 @@ The menus of the port are in English or German. The USA copy is always built in 
 
 Good to know:
 
-- The first build took about 40 minutes on a PC with 12 threads, later ones a few minutes at most.
+- The first build took about 15 minutes on a PC with 12 threads, without the HD movie scenes. Later ones take a few minutes at most.
 - Allow about 3 GB of free disk space, or 10 GB with the HD movie scenes. The work folder needs a path without spaces.
 - The builder downloads the source code of the two base projects from GitHub (about 35 MB), always the same tested commits. For the CIA option it also downloads [makerom](https://github.com/3DSGuy/Project_CTR) (0.3 MB) and checks its checksum.
 - The CIA is built on your PC from your files. Please do not share it.

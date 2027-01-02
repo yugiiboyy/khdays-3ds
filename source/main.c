@@ -27,7 +27,7 @@ extern int kh_subtitles;   /* video.c */
 extern int kh_save_points, kh_two_blades;
 extern int kh_climb; /* savepoint.c */
 extern int kh_cloth; /* sway.cpp */
-extern int kh_combo_more, kh_run_speed, kh_fight_speed, kh_reversal, kh_soft_moves; /* kh2_combat.c */
+extern int kh_gifts, kh_combo_more, kh_run_speed, kh_fight_speed, kh_reversal, kh_soft_moves; /* kh2_combat.c */
 extern int kh_hd_videos;   /* video.c */
 
 extern int kh_picture_on;
@@ -205,6 +205,8 @@ static void read_options(void)
          "Field of view in degrees, 60 = as on the DS (40 to 60)"},
         {"kh2_kampf", &kh_kh2_combat, 1, "Kampf nach Art von Kingdom Hearts II (1 an, 0 aus)",
          "Combat in the style of Kingdom Hearts II (1 on, 0 off)"},
+        {"kh2_faehigkeiten", &kh_gifts, 1, "Rolle, Block, Gleiten und Lufterholung von Anfang an (1 an, 0 erst mit den Feldern von Days)",
+         "Dodge roll, block, glide and air recovery from the start (1 on, 0 only with the panels of Days)"},
         {"lauf_tempo", &kh_run_speed, 200, "Lauftempo von Roxas in Prozent, 100 = wie in KH2 (100 bis 200)",
          "Running speed of Roxas in percent, 100 = as in KH2 (100 to 200)"},
         {"kampf_tempo", &kh_fight_speed, 200, "Tempo von Schlaegen und Rolle in Prozent, 100 = wie auf dem DS (100 bis 200)",
@@ -213,8 +215,8 @@ static void read_options(void)
          "Roxas grabs ledges and climbs up (1 on, 0 off)"},
         {"speicherpunkt", &kh_save_points, 1, "Portale am Boden heilen und bieten das Speichern an (1 an, 0 aus)",
          "Portals on the ground heal and offer to save (1 on, 0 off)"},
-        {"stoff", &kh_cloth, 1, "Maentel und Schluesselanhaenger schwingen mit (1 an, 0 aus)",
-         "Coats and keychains swing (1 on, 0 off)"},
+        {"stoff", &kh_cloth, 2, "Maentel und Schluesselanhaenger schwingen mit: 0 aus, 1 ruhig, 2 lebhaft",
+         "Coats and keychains swing: 0 off, 1 calm, 2 lively"},
         {"zwei_schwerter", &kh_two_blades, 1, "Roxas kaempft von Anfang an mit zwei Schluesselschwertern (1 an, 0 nur wo Days es vorsieht)",
          "Roxas fights with two Keyblades from the start (1 on, 0 only where Days does it)"},
         {"stellungsspiel", &kh_reversal, 2, "Reaktionskommando Stellungsspiel: 0 aus, 1 nur Daemmerlinge wie in KH2, 2 alle Gegner",

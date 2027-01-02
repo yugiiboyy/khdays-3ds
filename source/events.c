@@ -127,3 +127,33 @@ void khdays_runtime_wait(void)
         khdays_clock_sleep_until_or_woken(alarm_armed && alarm_at < next_vblank ? alarm_at : next_vblank);
     }
 }
+
+/* Das Zeitkonto (clock.c) fuer die Bildschleife des Spiels: ein Durchlauf soll im Feld zwei VBlanks dauern. Was er laenger braucht,
+ * holt die Uhr danach auf; mehr als fuenf sind Laden oder ein Wechsel. */
+extern void __real_OS_WaitVBlankIntr(void);
+void __wrap_OS_WaitVBlankIntr(void)
+{
+    extern void kh_clock_owe(u64 ticks), kh_clock_forget(void);
+    extern int khdays_NitroMain();
+    extern unsigned char gObjSystem;
+    static const char *top; /* der erste Aufruf der Schleife, ihr Anfang */
+    static u32 left;
+    const char *const from = __builtin_return_address(0), *const loop = (const char *)khdays_NitroMain;
+    if (top == NULL && from > loop && from < loop + 0x1000) top = from;
+    if (from != top) {
+        __real_OS_WaitVBlankIntr();
+        return;
+    }
+    const int system = gObjSystem;
+    const u32 took = vblank_count - left, wanted = system == 1 ? 2 : 1;
+    if (kh_events_quiet || system == 2 || took > wanted + 5) kh_clock_forget();
+    else if (took > wanted) kh_clock_owe((took - wanted) * (u64)KHDAYS_CYCLES_PER_FRAME * 8);
+    __real_OS_WaitVBlankIntr();
+    left = vblank_count;
+#ifdef KH_SPIKE /* Test: jeder vierte Durchlauf dauert KH_SPIKE ms laenger, wie volle Kaempfe auf der Konsole */
+    {
+        static u32 turn;
+        if (++turn % 4 == 0) for (const u64 began = khdays_clock_cycles(); khdays_clock_cycles() - began < KH_SPIKE * 33514ull;) {}
+    }
+#endif
+}

@@ -1,8 +1,9 @@
 """Baut aus den eigenen Spieldateien den fertigen Ordner fuer die SD-Karte. Gestartet wird er vom Fenster (Builder.cmd), geht aber auch so:
 python builder/build.py auftrag.json
-auftrag.json: {"rom": "...nds", "work": "C:/khdays-builder", "iso": "", "pc": "", "ffmpeg": "", "language": "en", "figures": false, "menus": false, "videos": false, "cia": false}
+auftrag.json: {"rom": "...nds", "work": "C:/khdays-builder", "iso": "", "pc": "", "ffmpeg": "", "language": "en", "figures": false, "menus": false, "videos": false, "cia": false,
+               "combat": true, "abilities": true, "cloth": true}
 Alle Spieldateien werden nur gelesen. Fertige Schritte merkt sich der Arbeitsordner: nach einem Abbruch geht es dort weiter."""
-import hashlib, io, json, os, re, shutil, subprocess, sys, threading, time, urllib.request, zipfile
+import hashlib, http.client, io, json, os, re, shutil, subprocess, sys, threading, time, urllib.request, zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -136,17 +137,23 @@ class Builder:
         self.say("Python", sys.version.split()[0], "| Kerne", self.jobs, "| Days:", region, self.lang, "| PC-Fassung:", self.font, self.films)
 
     def download(self, url):
-        data = io.BytesIO()
         self.say("Lade", url)
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                total = int(r.headers.get("Content-Length") or 0)
-                while chunk := r.read(1 << 18):
-                    data.write(chunk)
-                    self.part(data.tell() / total * 0.8 if total else 0.4)
-        except OSError as e:
-            raise Stop("download", f"{url}: {e}")
-        return data
+        for wait in (3, 10, 30, 0): # kurze Aussetzer im Netz sollen keinen langen Bau abbrechen
+            data = io.BytesIO()
+            try:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    total = int(r.headers.get("Content-Length") or 0)
+                    while chunk := r.read(1 << 18):
+                        data.write(chunk)
+                        self.part(data.tell() / total * 0.8 if total else 0.4)
+                if total and data.tell() != total:
+                    raise OSError(f"{data.tell()} of {total} bytes")
+                return data
+            except (OSError, http.client.HTTPException) as e:
+                if not wait or getattr(e, "code", 0) in (403, 404):
+                    raise Stop("download", f"{url}: {e}")
+                self.say("Netz:", e, "- neuer Versuch in", wait, "s")
+                time.sleep(wait)
 
     def fetch(self, name, commit, to):
         mark = to / ".stand"
@@ -206,23 +213,11 @@ class Builder:
         self.run(MSYS / "make.exe", *args, f"-j{self.jobs}", watch=watch)
 
     def game(self):
-        total = len(re.findall(r"^\S+\.c\b", (self.src / "build/gen/sources.mk").read_text(encoding="utf-8"), re.M)) or 1
-        stop = threading.Event()
-
-        def count():
-            while not stop.wait(4):
-                self.part(sum(1 for _, _, fs in os.walk(self.src / "build/game") for f in fs if f.endswith(".o")) / total)
-        t = threading.Thread(target=count, daemon=True)
-        t.start()
-        try:
-            # einzelne Dateien der Dekompilierung uebersetzen nicht; das Spiel braucht sie nicht, link.sh meldet Fehlendes
-            try:
-                self.make("-f", "game.mk", "-k")
-            except Stop:
-                self.say("Einzelne Dateien fehlen, das Linken entscheidet")
-        finally:
-            stop.set()
-            t.join()
+        def watch(line):
+            if m := re.match(r"Spielcode (\d+) von (\d+)", line):
+                self.part(int(m[1]) / int(m[2]))
+        # einzelne Dateien der Dekompilierung uebersetzen nicht; das Spiel braucht sie nicht, link.sh meldet Fehlendes
+        self.tool("compile_game", watch=watch)
 
     def convert_figures(self):
         self.kh2.mkdir(parents=True, exist_ok=True)
@@ -326,7 +321,15 @@ class Builder:
         options = self.sd / "optionen.txt"
         old = options.read_text(encoding="utf-8", errors="replace").splitlines() if options.exists() else []
         lines = [f"sprache={dict(en=1, de=3)[self.lang]}   # Language: 1 English, 3 Deutsch"]
-        lines += [x for x in old if x.strip() and not re.match(r"\s*sprache\s*=", x)]
+        own = [("combat", "kh2_kampf", 1, "KH2 combat: 1 on, 0 off"),
+               ("abilities", "kh2_faehigkeiten", 1, "dodge roll, block, glide from the start: 1 on, 0 only with the panels of Days"),
+               ("cloth", "stoff", 1, "coats and keychains swing: 0 off, 1 calm, 2 lively")]
+        for key, name, on, help in own:
+            if key in self.job:
+                was = next((int(m[1]) for x in old if (m := re.match(rf"\s*{name}\s*=\s*(\d+)", x))), 0)
+                lines.append(f"{name}={(was or on) if self.job[key] else 0}   # {help}")
+        mine = "|".join(["sprache"] + [name for key, name, *_ in own if key in self.job])
+        lines += [x for x in old if x.strip() and not re.match(rf"\s*({mine})\s*=", x)]
         options.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     def stamp(self, key):

@@ -12,6 +12,7 @@ typedef struct Kh2dResult {
     int blend3d;        /* halbdurchsichtiges 3D mischt mit dem Hintergrund (BLDCNT) */
     int hofs3d;         /* waagerechte Verschiebung des 3D, -256..255 */
     uint16_t bright;    /* MASTER_BRIGHT */
+    int movie;          /* ein Film des DS (MobiClip): neben dem Bild bleibt es schwarz */
 } Kh2dResult;
 
 void kh_2d_engine(const KhdaysGpuInput *in, KhdaysGpu2dState *state, int engine, uint16_t *back, uint32_t *front,

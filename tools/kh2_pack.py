@@ -1,6 +1,6 @@
 """Legt die KH2-Figuren fuer den 3DS an: Modelle und Bewegungen aus der eigenen KH2-FM-ISO, Zuordnungen aus khdays-port.
 python tools/kh2_pack.py <iso> <Zielordner .../3ds/khdays/kh2> [--stoff]"""
-import shutil, sys
+import re, shutil, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kh2img import Kh2
@@ -12,6 +12,8 @@ import kh2_models as port  # noqa: E402  (MODELS, SAME_SETTINGS)
 # Ohne Stoffsimulation stehen Kapuze (Knochen 101) und Kordeln (103, 220) waagerecht ab: fest angelegt
 HOOD = b"\nds_pose rotate 0 80 0 101\nds_pose rotate 0 0 80 103\nds_pose rotate 0 0 80 220\n"
 
+# Der Griff der Schluesselschwerter von Days liegt sonst im Handruecken statt in der Faust (Meter, im Rahmen der Waffe)
+GRIP = b" grip 0.033 -0.045 -0.012"
 HIDE_LEGS = b"\nhide kh2_2 kh2_5 kh2_6 kh2_14 kh2_15 from 99 to 45 fade 8\n"
 
 
@@ -75,6 +77,8 @@ def main():
             files[name + ".bones.txt"] += HIDE_LEGS
         if twin:
             files[name + ".bones.txt"], files[name + ".motions.txt"] = two_blades()
+        if (motions := files.get(name + ".motions.txt")) is not None:
+            files[name + ".motions.txt"] = re.sub(rb"(?m)^(weapon ro_w_tg_R \d+ rotate 0 -90 90)[ \t]*(?=\r?$)", rb"\1" + GRIP, motions)
         for n, data in files.items():
             (to / n).write_bytes(data)
             total += len(data)

@@ -30,6 +30,11 @@ typedef struct KhVideo {
 } KhVideo;
 extern KhVideo kh_video;
 
+/* Ueberblendungen des Spiels (Bildaufnahme des DS, DISPCAPCNT): das zuletzt gezeigte obere Bild liegt mit kh_mix_keep
+ * (0 bis 1) ueber dem neuen. display.c liest die Register, gpu.c haelt das Bild fest. */
+extern int kh_mix, kh_mix_grab;
+extern float kh_mix_keep;
+
 int kh_gpu_init(void);
 /* Ein Bild: Werk A und B, die 3D-Liste (oder NULL) mit den Registern, die dazu galten. 0: Grafikchip noch beschaeftigt. */
 /* Dreiecke fuer hud.c, in DS-Bildpunkten; Farbe 128 = unveraendert. blend: 0 darueber, 1 dazu, 2 abziehen */

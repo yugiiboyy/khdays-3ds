@@ -4,5 +4,5 @@
 /c/devkitPro/devkitARM/bin/arm-none-eabi-strip.exe -o build/khdays_cia.elf build/khdays.elf || exit 1
 BANNER=
 for b in build/banner.bnr symbol/banner.bnr; do [ -f $b ] && BANNER="-banner $b"; done
-"${MAKEROM:-makerom}" -f cia -target t -exefslogo -o build/khdays.cia -rsf cia.rsf -elf build/khdays_cia.elf -icon build/khdays.smdh $BANNER -ver ${VERSION:-1026} || exit 1
+"${MAKEROM:-makerom}" -f cia -target t -exefslogo -o build/khdays.cia -rsf cia.rsf -elf build/khdays_cia.elf -icon build/khdays.smdh $BANNER -ver ${VERSION:-1027} || exit 1
 ls -la build/khdays.cia

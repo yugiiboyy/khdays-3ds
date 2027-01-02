@@ -1,6 +1,7 @@
 /* Kampf nach Art von Kingdom Hearts II (optionen.txt: kh2_kampf). Haengt sich per --wrap des Linkers (link.sh) an die
  * Kampffunktionen des Spiels (Overlay 22); die Zustaende selbst sind die des Spiels.
- *  - Block, Rolle und Lufterholung ab dem ersten Tag, die Rolle weicht Treffern aus
+ *  - Block, Rolle, Gleiten zum Ziel und Lufterholung ab dem ersten Tag, die Rolle weicht Treffern aus (optionen.txt:
+ *    kh2_faehigkeiten; 0: erst mit den Feldern von Days, alles andere hier bleibt)
  *  - Tasten waehrend eines Schlags werden gemerkt und beim naechsten Zeitfenster ausgefuehrt
  *  - nach dem Treffer eines Schlags sofort in Block, Rolle oder Sprung abbrechen
  *  - nach Rolle, Block oder Sprung aus einer Kombo geht sie dort weiter, wo sie war (`resume`); in der Luft bricht ein Sprung
@@ -72,6 +73,7 @@ enum { OFFER = 45, PAUSE = 120, ARC = 11, CHASE = 12 };
 int kh_reversal = 2;   /* Stellungsspiel: 0 aus, 1 nur Daemmerlinge wie in KH2, 2 alle Gegner */
 int kh_soft_moves = 1; /* weiche Uebergaenge zwischen Roxas' Bewegungen (model_kh2_motions.cpp) */
 
+int kh_gifts = 1;      /* Block, Rolle, Gleiten und Lufterholung ohne die Felder von Days */
 int kh_combo_more = 1; /* Schlaege mehr je Kombo */
 int kh_run_speed = 100;   /* Laufen in Prozent: 100 = KH2, 8 cm je 1/60 s */
 int kh_fight_speed = 125; /* Schlaege und Rolle in Prozent: 100 = Days */
@@ -138,7 +140,7 @@ int __wrap_Slot_EvalPackedParam(int player, int kind)
         [0x32] = 1, /* Kombo in den Block abbrechen */
     };
     const int value = __real_Slot_EvalPackedParam(player, kind);
-    if (kh_kh2_combat && (player == 0 || (player < 4 && Session_IsActive())) && kind > 0 && kind < 0x34 && value < least[kind]) {
+    if (kh_kh2_combat && kh_gifts && (player == 0 || (player < 4 && Session_IsActive())) && kind > 0 && kind < 0x34 && value < least[kind]) {
         return least[kind];
     }
     return value;

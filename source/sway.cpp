@@ -261,15 +261,22 @@ void kh_sway(const Model &m, std::vector<Mat> &skin)
             const V thigh = sub(leg[side * 3 + 1], leg[side * 3]);
             const float lt = len(thigh);
             float up = 0;
-            if (lt > 1e-5F && ld > 1e-6F && la > 1e-6F && dot(thigh, ahead) > 0) up = smooth((0.62F - dot(thigh, down) / (lt * ld)) / 0.36F);
-            const float k = fresh ? 1.0F : std::fmin(1.0F, 0.09F * static_cast<float>(steps));
+            if (lt > 1e-5F && ld > 1e-6F && la > 1e-6F) {
+                /* angehoben gegen die Huefte oder gegen das Lot: wer sich im Sitzen zuruecklehnt, hat die Schenkel trotzdem waagerecht */
+                const float along = std::fmin(dot(thigh, down) / (lt * ld), -thigh[1] / lt);
+                up = smooth((0.62F - along) / 0.36F) * smooth((dot(thigh, ahead) / (lt * la) + 0.3F) / 0.3F);
+            }
+            const float k = fresh ? 1.0F : std::fmin(1.0F, ((LoadGlobalU16At0() & 4) != 0 ? 0.3F : 0.09F) * static_cast<float>(steps));
             a.lap[side] += (up - a.lap[side]) * k;
         }
         if (a.lap[0] > 0.01F || a.lap[1] > 0.01F)
             for (std::size_t i = 1; i < n; ++i) {
                 const Point &p = rig.points[i];
                 if (p.parent == 0) continue;
-                const V rest = rest_of(m, p.joint);
+                V rest = rest_of(m, p.joint);
+                /* ums Knie herum mehr Abstand: zwischen zwei Reihen kuerzt der Stoff die Ecke ab, und das Knie kaeme durch */
+                const float knee = std::fabs(rest[1] - rest_of(m, rig.legs[1])[1]) / (32.0F * rig.cm);
+                rest[2] += 3.5F * rig.cm * smooth(1.2F - knee);
                 for (int side = 0; side < 2; ++side) {
                     const float w = p.lap[side] * a.lap[side];
                     if (w < 0.01F) continue;
@@ -281,12 +288,20 @@ void kh_sway(const Model &m, std::vector<Mat> &skin)
         if (fresh) a.now = a.old = aim;
     }
     const V start = a.now[0];
+    /* Ruhig (1): der Stoff macht einen Teil des Weges der Figur mit, statt bei jedem Lauf und Schlag ganz hinterherzuhaengen, und
+     * pendelt sich schneller aus. Lebhaft (2): wie bis Version 21. */
+    const bool lively = kh_cloth >= 2;
+    const float carry = lively ? 0.0F : rig.chain ? 0.35F : 0.5F, keep = rig.chain ? lively ? 0.965F : 0.93F : lively ? 0.925F : 0.88F;
+    const float least = lively ? 0.57F : 0.72F, rise = lively ? 0.822F : 0.694F; /* Kosinus und Sinus des hoechsten Winkels */
     for (int s = 0; s < steps; ++s) {
         a.phase += 0.045F;
         const V top = add(start, sub(pose[0], start), static_cast<float>(s + 1) / static_cast<float>(steps));
         const V lag = sub(top, pose[0]); /* die Figur ist in diesem Teilschritt noch nicht ganz da */
+        const V way_on = sub(top, a.now[0]);
         a.old[0] = a.now[0];
         a.now[0] = top;
+        if (carry > 0)
+            for (std::size_t i = 1; i < n; ++i) a.now[i] = add(a.now[i], way_on, carry), a.old[i] = add(a.old[i], way_on, carry);
         for (std::size_t i = 1; i < n; ++i) {
             const Point &p = rig.points[i];
             const auto up = static_cast<std::size_t>(p.parent);
@@ -303,22 +318,22 @@ void kh_sway(const Model &m, std::vector<Mat> &skin)
             V x = a.now[i];
             const V speed = sub(x, a.old[i]);
             a.old[i] = x;
-            x = add(x, speed, rig.chain ? 0.965F : 0.925F);
+            x = add(x, speed, keep);
             x[1] -= (rig.chain ? 981.0F : 420.0F) * unit / 3600.0F;
             const V hang = add(a.now[up], way);
             if (rig.chain) {
-                x = add(x, sub(hang, x), 0.004F);
+                x = add(x, sub(hang, x), lively ? 0.004F : 0.02F);
             } else {
                 /* oben fuehrt der Koerper, der Saum folgt weich */
                 static const float hold[5] = {0.16F, 0.16F, 0.095F, 0.06F, 0.042F};
-                x = add(x, sub(hang, x), hold[p.depth > 4 ? 4 : p.depth] + 0.25F * lap);
+                x = add(x, sub(hang, x), hold[p.depth > 4 ? 4 : p.depth] * (lively ? 1.0F : 1.4F) + 0.6F * lap);
                 for (const int k : p.side) {
                     if (k < 0) continue;
                     const auto q = static_cast<std::size_t>(k);
                     x = add(x, sub(add(a.now[q], sub(aim[i], aim[q])), x), 0.07F);
                 }
                 /* ein Hauch Wind, der als Welle ueber den Stoff laeuft */
-                const float gust = std::sin(a.phase - 0.7F * static_cast<float>(p.depth) + 0.15F * static_cast<float>(p.strip)) * 0.02F * unit * static_cast<float>(p.depth);
+                const float gust = std::sin(a.phase - 0.7F * static_cast<float>(p.depth) + 0.15F * static_cast<float>(p.strip)) * (lively ? 0.02F : 0.008F) * unit * static_cast<float>(p.depth);
                 x[0] += gust;
                 x[2] += gust * 0.6F;
                 for (int c = 0; c < 4; ++c) {
@@ -391,7 +406,7 @@ void kh_sway(const Model &m, std::vector<Mat> &skin)
                         x[0] += ux * k, x[2] += uz * k;
                     }
                 }
-                /* feste Laenge, und der Mantel kippt nicht weiter als rund 55 Grad aus seiner Haltung */
+                /* feste Laenge, und der Mantel kippt nicht weiter als rund 44 (lebhaft 55) Grad aus seiner Haltung */
                 V line = sub(x, a.now[up]);
                 float l = len(line);
                 if (l < 1e-5F || size < 1e-5F) {
@@ -402,10 +417,10 @@ void kh_sway(const Model &m, std::vector<Mat> &skin)
                 if (!rig.chain) {
                     const V u{way[0] / size, way[1] / size, way[2] / size};
                     const float c = dot(line, u);
-                    if (c < 0.57F) {
+                    if (c < least) {
                         V side = add(line, u, -c);
                         const float q = len(side);
-                        if (q > 1e-5F) line = add({u[0] * 0.57F, u[1] * 0.57F, u[2] * 0.57F}, side, 0.822F / q);
+                        if (q > 1e-5F) line = add({u[0] * least, u[1] * least, u[2] * least}, side, rise / q);
                         else line = u;
                     }
                 }
@@ -414,6 +429,18 @@ void kh_sway(const Model &m, std::vector<Mat> &skin)
             a.now[i] = x;
         }
     }
+#ifdef KH_MIX_TRACE
+    { /* Test: wie weit steht der Stoff neben der Haltung der Bewegung (cm), und wie stark zittert das (Aenderung der Aenderung) */
+        static std::unordered_map<const Actor *, std::array<V, 2>> was;
+        V sum{0, 0, 0};
+        float off = 0;
+        for (std::size_t i = 1; i < n; ++i) { const V d = sub(a.now[i], aim[i]); sum = add(sum, d, 1.0F / (unit * static_cast<float>(n - 1))); off += len(d) / (unit * static_cast<float>(n - 1)); }
+        auto &w = was[&a];
+        const V shake = add(add(sum, w[0], -2.0F), w[1]);
+        w[1] = w[0], w[0] = sum;
+        if (steps > 0) kh_log("Stoffmass %s %.2f %.2f %s", rig.chain ? "Kette" : "Mantel", static_cast<double>(off), static_cast<double>(len(shake)), m.name.c_str());
+    }
+#endif
 #ifdef KH_COAT_TRACE
     if (!rig.chain) { /* Test: wie weit steht ein ausschreitendes Bein vor dem Stoff? */
         float worst = -99;
@@ -518,27 +545,34 @@ static void spot(const Mat &base)
 }
 
 /* Das Breitbild zeigt seitlich 88 Grad: am Rand zieht die Perspektive Figuren bis zu 39 % in die Breite. Jede Figur wird darum um
- * ihren Standpunkt so weit schmaler, wie sie dort zu breit waere; was sie traegt (dasselbe Objekt), geht um denselben Punkt mit. */
+ * ihren Standpunkt so weit schmaler, wie sie dort zu breit waere; was sie traegt (dasselbe Objekt), geht um denselben Punkt mit.
+ * Nur ganze Figuren: in Nahaufnahmen liegt der Standpunkt ausserhalb des Bildes oder dicht an der Kamera, und die Figur schrumpfte
+ * und rutschte, waehrend sie sich bewegt. */
 extern "C" uint32_t kh_skin_round(void);
 void kh_upright(const float *proj, const Mat &root, float out[16])
 {
-    static struct { const void *object; u32 round; float x; } seen[16];
+    static struct { const void *object; u32 round; float x, k; } seen[16];
     static unsigned next;
     const u32 round = kh_skin_round();
     for (int i = 0; i < 16; ++i) out[i] = proj[i];
     if (proj[0] <= 0.0F || proj[11] == 0.0F) return; /* keine Perspektive */
-    float x = 0;
+    float x = 0, k = 0;
     bool known = false;
     for (const auto &s : seen)
-        if (drawn_object != nullptr && s.object == drawn_object && s.round == round) x = s.x, known = true;
+        if (drawn_object != nullptr && s.object == drawn_object && s.round == round) x = s.x, k = s.k, known = true;
     if (!known) {
         const float cx = proj[0] * root[12] + proj[4] * root[13] + proj[8] * root[14] + proj[12],
                     cw = proj[3] * root[12] + proj[7] * root[13] + proj[11] * root[14] + proj[15];
-        if (cw < 0.05F) return;
-        x = std::fmin(1.5F, std::fmax(-1.5F, cx / cw));
-        seen[next++ % 16U] = {drawn_object, round, x};
+        if (cw > 0.05F) {
+            x = cx / cw;
+            /* cw ist der Abstand in Metern: bis 3 m nichts, ab 5 m ganz; seitlich bis zum Bildrand, dann wieder weniger */
+            const float off = std::fabs(x);
+            k = smooth((cw - 3.0F) / 2.0F) * smooth((1.6F - off) / 0.5F);
+        }
+        seen[next++ % 16U] = {drawn_object, round, x, k};
     }
-    const float t = x / proj[0], s = 1.0F / std::sqrt(1.0F + t * t);
+    if (k <= 0) return;
+    const float t = x / proj[0], s = 1.0F - k * (1.0F - 1.0F / std::sqrt(1.0F + t * t));
     for (int i = 0; i < 16; i += 4) out[i] = s * proj[i] + (1.0F - s) * x * proj[i + 3];
 }
 

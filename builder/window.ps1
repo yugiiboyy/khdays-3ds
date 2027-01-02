@@ -32,7 +32,7 @@ $errors = @{
 }
 
 $form = New-Object Windows.Forms.Form -Property @{
-    Text = 'KH Days 3DS Builder'; ClientSize = '700,694'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedSingle'; MaximizeBox = $false
+    Text = 'KH Days 3DS Builder'; ClientSize = '700,720'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedSingle'; MaximizeBox = $false
     Font = New-Object Drawing.Font('Segoe UI', 9.5); BackColor = 'White'; AutoScaleMode = 'None'
 }
 function Add-Control($type, $x, $y, $w, $h, $text) {
@@ -74,38 +74,75 @@ $checks.figures = Add-Control CheckBox 24 192 656 24 (T 'KH2-Figuren und -Bewegu
 $checks.menus = Add-Control CheckBox 24 218 656 24 (T 'KH2-Menüs, Schrift und HD-Titelbild (braucht KH2-ISO und PC-Fassung)' 'KH2 menus, font and HD title screen (needs the KH2 ISO and the PC version)')
 $checks.videos = Add-Control CheckBox 24 244 656 24 (T 'HD-Filmszenen (braucht die PC-Fassung, etwa 2,9 GB mehr auf der SD-Karte)' 'HD movie scenes (needs the PC version, about 2.9 GB more on the SD card)')
 $checks.cia = Add-Control CheckBox 24 270 656 24 (T 'Auch als CIA für das HOME-Menü (3D-Banner mit den KH2-Figuren; lädt makerom von GitHub)' 'Also as a CIA for the HOME Menu (3D banner with the KH2 characters; downloads makerom from GitHub)')
-Add-Field iso 304 (T 'KH2 Final Mix, PS2 (.iso)' 'KH2 Final Mix, PS2 (.iso)') file 'PS2 (*.iso)|*.iso'
-Add-Field pc 338 (T 'Ordner von HD 1.5+2.5 (PC)' 'HD 1.5+2.5 folder (PC)') folder ''
-Add-Field work 372 (T 'Arbeitsordner' 'Work folder') folder ''
+$game = Add-Control Label 20 302 660 22 (T 'Im Spiel (später in 3ds\khdays\optionen.txt änderbar):' 'In the game (can be changed later in 3ds\khdays\optionen.txt):')
+$game.Font = New-Object Drawing.Font('Segoe UI Semibold', 9.5)
+$play = [ordered]@{}
+$play.combat = Add-Control CheckBox 24 325 170 24 (T 'Kampf wie in KH2' 'KH2 combat')
+$play.abilities = Add-Control CheckBox 196 325 264 24 (T 'Rolle, Block, Gleiten von Anfang an' 'Dodge, block, glide from the start')
+$play.cloth = Add-Control CheckBox 464 325 220 24 (T 'Mäntel und Ketten schwingen' 'Coats and chains swing')
+foreach ($c in $play.Values) { $c.Checked = $true }
+Add-Field iso 358 (T 'KH2 Final Mix, PS2 (.iso)' 'KH2 Final Mix, PS2 (.iso)') file 'PS2 (*.iso)|*.iso'
+Add-Field pc 391 (T 'Ordner von HD 1.5+2.5 (PC)' 'HD 1.5+2.5 folder (PC)') folder ''
+Add-Field work 424 (T 'Arbeitsordner' 'Work folder') folder ''
 
-$tools = Add-Control Label 20 410 660 22 ''
+$tools = Add-Control Label 20 458 660 22 ''
 $links = @(
     @{ key = 'python'; name = 'Python 3.12+'; url = 'https://www.python.org/downloads/windows/' },
     @{ key = 'dkp'; name = 'devkitPro (3DS Development)'; url = 'https://devkitpro.org/wiki/Getting_Started' },
     @{ key = 'ffmpeg'; name = 'ffmpeg'; url = 'https://ffmpeg.org/download.html' })
 $x = 20
 foreach ($l in $links) {
-    $c = Add-Control LinkLabel $x 434 10 22 $l.name
+    $c = Add-Control LinkLabel $x 481 10 22 $l.name
     $c.AutoSize = $true; $c.Tag = $l.url
     $c.Add_LinkClicked({ Start-Process $this.Tag })
     $l.control = $c; $x += 215
 }
-$go = Add-Control Button 20 466 200 38 (T 'Port bauen' 'Build the port')
+$pick = Add-Control LinkLabel 540 481 10 22 (T 'ffmpeg.exe wählen…' 'Locate ffmpeg.exe…')
+$pick.AutoSize = $true
+$pick.Add_LinkClicked({
+    $d = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = 'ffmpeg.exe|ffmpeg.exe' }
+    if ($d.ShowDialog($form) -eq 'OK') { $state.picked = $d.FileName; Find-Programs }
+})
+$go = Add-Control Button 20 508 200 38 (T 'Port bauen' 'Build the port')
 $go.Font = New-Object Drawing.Font('Segoe UI Semibold', 11)
-$open = Add-Control Button 230 466 200 38 (T 'SD-Ordner öffnen' 'Open SD folder')
+$open = Add-Control Button 230 508 200 38 (T 'SD-Ordner öffnen' 'Open SD folder')
 $open.Enabled = $false
-$again = Add-Control Button 480 466 200 38 (T 'Programme neu suchen' 'Search programs again')
-$status = Add-Control Label 20 516 660 40 ''
-$bar = Add-Control ProgressBar 20 558 660 18 ''
+$again = Add-Control Button 480 508 200 38 (T 'Programme neu suchen' 'Search programs again')
+$status = Add-Control Label 20 554 660 40 ''
+$bar = Add-Control ProgressBar 20 596 660 18 ''
 $bar.Maximum = 1000
-$log = Add-Control TextBox 20 586 660 92 ''
+$log = Add-Control TextBox 20 622 660 84 ''
 $log.Multiline = $true; $log.ReadOnly = $true; $log.ScrollBars = 'Vertical'; $log.BackColor = 'WhiteSmoke'
 $log.Font = New-Object Drawing.Font('Consolas', 8.5)
 
-$state = @{ python = ''; ffmpeg = ''; proc = $null; out = ''; at = 0; rest = ''; plan = @(); now = ''; share = 0.0; failed = $null; began = $null; cancel = $false }
+$state = @{ python = ''; ffmpeg = ''; picked = ''; proc = $null; out = ''; at = 0; rest = ''; plan = @(); now = ''; share = 0.0; failed = $null; began = $null; cancel = $false }
 
+$startPath = $env:PATH
+# ffmpeg liegt nicht immer genau im PATH: manche tragen den Ordner darueber, die Datei selbst oder Anfuehrungszeichen ein
+function Find-Ffmpeg {
+    $places = @($state.picked) + @($env:PATH.Split(';') | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_).Trim().Trim('"') } |
+        Where-Object { $_ -match 'ffmpeg' } | ForEach-Object { $_; "$_\ffmpeg.exe"; "$_\bin\ffmpeg.exe"; "$_\*\bin\ffmpeg.exe" })
+    $places += @(Get-Command ffmpeg.exe -All -ErrorAction SilentlyContinue | ForEach-Object Source)
+    $places += "$env:LOCALAPPDATA\Microsoft\WinGet\Links\ffmpeg.exe", "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\*FFmpeg*\*\bin\ffmpeg.exe",
+        "$env:USERPROFILE\scoop\shims\ffmpeg.exe", "$env:ProgramData\chocolatey\bin\ffmpeg.exe"
+    foreach ($d in "$env:SystemDrive", $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:USERPROFILE\Downloads", $env:USERPROFILE, "$PSScriptRoot\..") {
+        $places += "$d\ffmpeg*\ffmpeg.exe", "$d\ffmpeg*\bin\ffmpeg.exe", "$d\ffmpeg*\*\bin\ffmpeg.exe"
+    }
+    $tried = @{}
+    foreach ($place in $places) {
+        if (-not $place -or $place -notlike '*.exe') { continue }
+        foreach ($f in @(Get-Item $place -ErrorAction SilentlyContinue)) {
+            if ($f.PSIsContainer -or $tried[$f.FullName]) { continue }
+            $tried[$f.FullName] = $true
+            try { $answer = & $f.FullName -hide_banner -version 2>$null | Select-Object -First 1 } catch { continue }
+            if ("$answer" -like 'ffmpeg version*') { return $f.FullName }
+        }
+    }
+    ''
+}
 function Find-Programs {
-    $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+    # was beim Start galt, und was seither neu eingetragen wurde
+    $env:PATH = $startPath + ';' + [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
     $state.python = ''
     $found = @(Get-Command py.exe, python.exe -All -ErrorAction SilentlyContinue | ForEach-Object Source)
     $found += @(Get-Item "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "$env:LOCALAPPDATA\Python\bin\python.exe", "$env:ProgramFiles\Python3*\python.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName)
@@ -115,23 +152,22 @@ function Find-Programs {
         try { $real = & $p -c "import sys; print(sys.executable if sys.version_info >= (3, 12) else '')" } catch { continue }
         if ($real) { $state.python = "$real".Trim(); break }
     }
-    $f = Get-Command ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    $state.ffmpeg = if ($f) { $f.Source } else {
-        (Get-Item "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\*FFmpeg*\*\bin\ffmpeg.exe", 'C:\ffmpeg\bin\ffmpeg.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
-    }
+    $state.ffmpeg = Find-Ffmpeg
     $have = @{ python = [bool]$state.python; ffmpeg = [bool]$state.ffmpeg
                dkp = (Test-Path 'C:\devkitPro\devkitARM\bin\arm-none-eabi-g++.exe') -and (Test-Path 'C:\devkitPro\libctru\include\citro3d.h') }
     foreach ($l in $links) {
         $l.control.Text = $(if ($have[$l.key]) { [char]0x2713 } else { [char]0x2717 }) + ' ' + $l.name
         $l.control.LinkColor = if ($have[$l.key]) { 'ForestGreen' } else { 'Firebrick' }
     }
+    $pick.Visible = -not $have.ffmpeg
     $missing = @($have.Values | Where-Object { -not $_ }).Count
     $tools.Text = if ($missing) { T 'Rot markierte Programme fehlen noch, ein Klick öffnet die Downloadseite (ffmpeg nur für PC-Teile):' 'Programs in red are missing, click to open the download page (ffmpeg: PC extras only):' }
                   else { T 'Alle benötigten Programme sind da:' 'All required programs are installed:' }
 }
 function Update-Fields {
     $busy = $null -ne $state.proc
-    foreach ($c in $checks.Values) { $c.Enabled = -not $busy }
+    foreach ($c in @($checks.Values) + @($play.Values)) { $c.Enabled = -not $busy }
+    if (-not $play.combat.Checked) { $play.abilities.Enabled = $false }
     $use = @{ rom = $true; work = $true; iso = $checks.figures.Checked -or $checks.menus.Checked; pc = $checks.menus.Checked -or $checks.videos.Checked }
     foreach ($k in $fields.Keys) { foreach ($c in $fields[$k].Values) { $c.Enabled = $use[$k] -and -not $busy } }
     # die US-Fassung hat kein Deutsch
@@ -147,11 +183,14 @@ function Update-Fields {
 }
 function Get-Job {
     [ordered]@{ rom = $fields.rom.box.Text.Trim(); iso = $fields.iso.box.Text.Trim(); pc = $fields.pc.box.Text.Trim(); work = $fields.work.box.Text.Trim().Replace('\', '/')
-                ffmpeg = "$($state.ffmpeg)"; language = @('en', 'de')[$speech.SelectedIndex]; figures = $checks.figures.Checked; menus = $checks.menus.Checked; videos = $checks.videos.Checked; cia = $checks.cia.Checked }
+                ffmpeg = "$($state.ffmpeg)"; language = @('en', 'de')[$speech.SelectedIndex]; figures = $checks.figures.Checked; menus = $checks.menus.Checked; videos = $checks.videos.Checked; cia = $checks.cia.Checked
+                combat = $play.combat.Checked; abilities = $play.abilities.Checked; cloth = $play.cloth.Checked }
 }
 function Set-Job($j) {
     foreach ($k in 'rom', 'iso', 'pc', 'work') { if ($j.$k) { $fields[$k].box.Text = "$($j.$k)".Replace('/', '\') } }
     foreach ($k in 'figures', 'menus', 'videos', 'cia') { $checks[$k].Checked = [bool]$j.$k }
+    foreach ($k in @($play.Keys)) { if ($null -ne $j.$k) { $play[$k].Checked = [bool]$j.$k } }
+    if ($j.ffmpeg) { $state.picked = "$($j.ffmpeg)" }
     $speech.SelectedIndex = [int]($j.language -eq 'de')
 }
 function Show-Error($code, $detail) {
@@ -166,6 +205,7 @@ function Start-Build {
     if (-not $job.work) { return Show-Error path '' }
     if (($job.figures -or $job.menus) -and -not $job.iso) { return Show-Error iso '' }
     if (($job.menus -or $job.videos) -and -not $job.pc) { return Show-Error pc '' }
+    if (($job.menus -or $job.videos) -and -not $job.ffmpeg) { return Show-Error tools (T 'ffmpeg fehlt. Klicke auf „ffmpeg.exe wählen…“, falls es schon auf dem PC liegt.' 'ffmpeg is missing. Click "Locate ffmpeg.exe…" if it is already on this PC.') }
     $text = $job | ConvertTo-Json
     $utf8 = New-Object Text.UTF8Encoding($false)
     [IO.File]::WriteAllText($settings, $text, $utf8)
@@ -234,7 +274,7 @@ function Update-Progress {
 }
 
 $fields.rom.box.Add_TextChanged({ Update-Fields })
-foreach ($c in $checks.Values) { $c.Add_CheckedChanged({ Update-Fields }) }
+foreach ($c in @($checks.Values) + @($play.Values)) { $c.Add_CheckedChanged({ Update-Fields }) }
 $again.Add_Click({ Find-Programs })
 $go.Add_Click({ if ($state.proc) { Stop-Build } else { Start-Build } })
 $open.Add_Click({ Start-Process explorer.exe ('"' + (Join-Path $fields.work.box.Text 'SD') + '"') })

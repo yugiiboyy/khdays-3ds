@@ -14,16 +14,16 @@ Neben diesem Repo liegt der Ordner `khdays-port` (https://github.com/Yokimitsuro
 
 Alles im Ordner dieses Repos, in einer Bash mit `C:/devkitPro/msys2/usr/bin` im Pfad:
 
-1. `python tools/prepare3ds.py` (ca. 8 Minuten): bereitet den Spielcode auf, Ergebnis in `build/gen`. `--fix` wendet nur die eigenen Regeln auf ein vorhandenes Ergebnis an.
+1. `python tools/prepare3ds.py` (ca. 3 Minuten): bereitet den Spielcode auf, Ergebnis in `build/gen`. `--fix` wendet nur die eigenen Regeln auf ein vorhandenes Ergebnis an.
 2. `python tools/port_sources.py`: übernimmt die Teile aus `khdays-port` nach `build/port`.
    Danach einmal `python tools/scene_table.py <days.nds> build/scenes.inc`: Erkennungstabelle der Zwischenszenen aus dem eigenen ROM, ohne sie baut Schritt 4 nicht.
-3. `make -f game.mk -k -j10 -Otarget` (ca. 25 Minuten): übersetzt den Spielcode.
+3. `python tools/compile_game.py` (ca. 9 Minuten mit 12 Kernen): übersetzt den Spielcode. `make -f game.mk -k -j10` ergibt dasselbe, braucht aber rund dreimal so lang.
 4. `make -f runtime.mk -j4`: übersetzt die 3DS-Laufzeit.
 5. `sh link.sh`: linkt und baut `build/khdays.3dsx`.
 
 `sh build_run.sh` erledigt die Schritte 3 bis 5 für geänderte Dateien und hält beim ersten Fehler an.
 
-Optional als CIA: `MAKEROM=<Pfad zu makerom> sh cia.sh` baut `build/khdays.cia`. Das Banner macht vorher `tools/banner_own.py <kh2.iso> <Mare.hed oder -> <ffmpeg oder -> build/banner.bnr` (drehender Roxas aus der eigenen ISO, Schriftzug aus der PC-Fassung), mit dem Ziel `build/symbol.png` auch das Symbol; ohne ISO `tools/plain_banner.py art/banner.png build/banner.bnr`. Ein eigenes Symbol (`symbol/symbol.png`, 48 x 48) und Banner (`symbol/banner.bnr`) gehen vor, sie liegen nicht im Repo. `VERSION` ist die Titelversion (1026); makerom wirft bei einfachen Zahlen die Bits 4 bis 9 weg. `tools/banner.py`, `banner_model.py` und `banner3d.py` bauen ein Banner aus eigenen Bildern.
+Optional als CIA: `MAKEROM=<Pfad zu makerom> sh cia.sh` baut `build/khdays.cia`. Das Banner macht vorher `tools/banner_own.py <kh2.iso> <Mare.hed oder -> <ffmpeg oder -> build/banner.bnr` (drehender Roxas aus der eigenen ISO, Schriftzug aus der PC-Fassung), mit dem Ziel `build/symbol.png` auch das Symbol; ohne ISO `tools/plain_banner.py art/banner.png build/banner.bnr`. Ein eigenes Symbol (`symbol/symbol.png`, 48 x 48) und Banner (`symbol/banner.bnr`) gehen vor, sie liegen nicht im Repo. `VERSION` ist die Titelversion (1027); makerom wirft bei einfachen Zahlen die Bits 4 bis 9 weg. `tools/banner.py`, `banner_model.py` und `banner3d.py` bauen ein Banner aus eigenen Bildern.
 
 ## KH2-Dateien
 

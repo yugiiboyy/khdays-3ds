@@ -612,6 +612,8 @@ void kh_2d_engine(const KhdaysGpuInput *in, KhdaysGpu2dState *state, int engine,
     result->blend3d = (b.cnt & 0x3e00) != 0;
     result->hofs3d = (int)((rd16(e.io + 0x10) & 0x1ff) ^ 0x100) - 0x100;
     result->bright = rd16(e.io + 0x6c);
+    extern int khdays_overlay_loaded(int id);
+    result->movie = !is3d && display == 1 && (e.dispcnt & 7) == 3 && khdays_overlay_loaded(24);
     for (int n = 0; n < 2; ++n) {
         ref[n][0] = (int32_t)(rd32(e.io + 0x28 + 0x10 * n) << 4) >> 4;
         ref[n][1] = (int32_t)(rd32(e.io + 0x2c + 0x10 * n) << 4) >> 4;

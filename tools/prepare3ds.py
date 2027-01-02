@@ -7,6 +7,7 @@ des 3DS (siehe host_address).
 Aufruf: python tools/prepare3ds.py     Ergebnis: build/gen
 """
 import collections
+import inspect
 import re
 import sys
 from pathlib import Path
@@ -16,6 +17,44 @@ PORT = HERE.parent / "khdays-port"
 OUT = HERE / "build" / "gen"
 sys.path.insert(0, str(PORT / "port" / "tools"))
 import prepare  # noqa: E402
+import abi_repair  # noqa: E402
+
+
+def faster():
+    """Zwei Stellen aus khdays-port mit demselben Ergebnis, aber in Sekunden statt Minuten: pad_short_calls durchsucht fuer jede
+    Funktion alle Dateien; hier sagt ein Verzeichnis, in welchen Dateien ihr Name vor einer Klammer steht."""
+    code = inspect.getsource(abi_repair.pad_short_calls)
+    for old, new in (
+            ("    for name in sorted(defined_in):\n", """    used = collections.defaultdict(list)
+    for rel, text in texts.items():
+        for word in set(re.findall(r"(?<!\\w)([A-Za-z_]\\w*)\\s*\\(", text)):
+            used[word].append(rel)
+    for name in sorted(defined_in):
+"""),
+            ("        for rel, text in texts.items():\n            if name not in text or not pattern.search(text):\n                continue\n",
+             "        for rel in used[name]:\n            text = texts[rel]\n")):
+        if code.count(old) != 1:
+            return  # eine andere Fassung von khdays-port: dann eben langsam
+        code = code.replace(old, new)
+    exec(compile(code, abi_repair.__file__, "exec"), abi_repair.__dict__)
+    for module in (prepare, prepare.abi_repair if hasattr(prepare, "abi_repair") else prepare):
+        if hasattr(module, "pad_short_calls"):
+            module.pad_short_calls = abi_repair.pad_short_calls
+
+    parts = re.compile(r"""(["'])(?:\\[\s\S]|(?!\1)[^\\\n])*(?:\1|\n|\\?\Z)|/\*[\s\S]*?(?:\*/|\Z)|//[^\n]*|[{}]""")
+
+    def brace_depths(text):
+        changes, depth = [(0, 0)], 0
+        for m in parts.finditer(text):
+            c = m[0]
+            if c == "{" or c == "}":
+                depth += 1 if c == "{" else -1
+                changes.append((m.end(), depth))
+        return changes
+    prepare.brace_depths = brace_depths
+
+
+faster()
 
 DELTA = 0x08000000
 ENEMY_DS, ENEMY_HOST = 0x09000000, 0x0F100000

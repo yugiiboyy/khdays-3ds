@@ -7,7 +7,7 @@ if [ "$EXTRA" != "$(cat build/schalter.txt 2>/dev/null)" ] || [ ! -f build/schal
     grep -rlE "^#ifn?def KH|KH_SLOW_2D" source build/port --include=*.c --include=*.cpp | xargs touch
     echo "$EXTRA" > build/schalter.txt
 fi
-step make.exe -f game.mk -j8
+step python tools/compile_game.py
 step make.exe -f runtime.mk -j8 "EXTRA=$EXTRA"
 step sh link.sh
 grep "3dsx$" build/bau.txt

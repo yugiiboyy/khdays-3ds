@@ -911,6 +911,7 @@ void kh_gpu_triangles(C3D_Tex *tex, int blend, const KhVtx *v, int first, int co
 static int title;
 #include "title.h"
 
+static int mix_ready;
 static void screen(C3D_RenderTarget *to, int bottom, const KhLayers *l, C3D_Tex *back, const KhdaysG3dList *list,
                    const u8 *io, const KhHud *hud)
 {
@@ -923,7 +924,7 @@ static void screen(C3D_RenderTarget *to, int bottom, const KhLayers *l, C3D_Tex 
     const float x0 = bottom ? 0 : -32, x1 = bottom ? 256 : 288;
     const int sy = !bottom && aa_now >= 2 ? 2 : 1, sx = !bottom && aa_now >= 1 ? 2 : 1;
     if (l->fresh) {
-        side_back[which] = from5551(edge_colour(l->back, 0));
+        side_back[which] = l->result.movie ? 0x000000ffu : from5551(edge_colour(l->back, 0));
         if (l->result.has3d) side_front = edge_colour(l->front, 1);
     }
     C3D_FrameSplit(GX_CMDLIST_FLUSH); /* C3D_FrameEnd leert den Cache nicht mehr fuer uns */
@@ -990,6 +991,7 @@ static int make_target(int bottom)
 {
     const int aa = bottom ? 0 : aa_now;
     if (target[bottom] != NULL) {
+        if (!bottom) mix_ready = 0;
         C3D_RenderTargetDelete(target[bottom]);
     }
     target[bottom] = C3D_RenderTargetCreate(aa >= 2 ? 480 : 240, bottom ? 320 : aa >= 1 ? 800 : 400, GPU_RB_RGBA8,
@@ -1103,6 +1105,60 @@ change:
     missed = 0;
 }
 
+/* --- Ueberblenden ------------------------------------------------------------------------------ */
+
+int kh_mix, kh_mix_grab;
+float kh_mix_keep = 1;
+static C3D_Tex mix_tex;
+static KhVtx *mix_verts;
+static int mix_ready; /* mix_tex haelt ein Bild in der jetzigen Aufloesung */
+
+static void mix_take(void)
+{
+    const u32 w = target[0]->frameBuf.width, h = target[0]->frameBuf.height;
+    const u32 tw = w > 256 ? 512 : 256, th = h > 512 ? 1024 : 512;
+    if (mix_tex.data != NULL && (mix_tex.width != tw || mix_tex.height != th)) {
+        C3D_TexDelete(&mix_tex);
+        memset(&mix_tex, 0, sizeof(mix_tex));
+    }
+    if (mix_tex.data == NULL && !C3D_TexInit(&mix_tex, (u16)tw, (u16)th, GPU_RGBA8)) {
+        memset(&mix_tex, 0, sizeof(mix_tex));
+        mix_ready = 0;
+        return;
+    }
+    if (mix_verts == NULL && (mix_verts = linearAlloc(6 * sizeof(KhVtx))) == NULL) return;
+    C3D_FrameSplit(GX_CMDLIST_FLUSH);
+    /* beide gekachelt; eine Zeile sind hier acht Bildzeilen, die Textur ist breiter als das Bild */
+    C3D_SyncTextureCopy(target[0]->frameBuf.colorBuf, GX_BUFFER_DIM(w * 32 >> 4, 0), mix_tex.data, GX_BUFFER_DIM(w * 32 >> 4, (tw - w) * 32 >> 4),
+                        w * h * 4, GX_TRANSFER_RAW_COPY(1));
+    mix_ready = 1;
+}
+
+static void mix_draw(void)
+{
+    static const u8 order[6] = {0, 1, 2, 2, 1, 3};
+    const int alpha = (int)(kh_mix_keep * 255 + 0.5f);
+    if (!mix_ready || alpha <= 0) return;
+    for (int k = 0; k < 6; ++k) { /* liegt gedreht wie ask_tex */
+        const int right = order[k] & 1, down = order[k] >> 1;
+        mix_verts[k] = (KhVtx){right ? 288 : -32, down ? 192 : 0, 0, 1, {255, 255, 255, (u8)alpha},
+                               down ? 0 : 240.0f / 256.0f, right ? 1.0f - 400.0f / 512.0f : 1.0f};
+    }
+    GSPGPU_FlushDataCache(mix_verts, 6 * sizeof(KhVtx));
+    state_2d(2);
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE0, 0, 0);
+    C3D_TexEnvSrc(env, C3D_Alpha, GPU_PRIMARY_COLOR, 0, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+    env_reset(1);
+    C3D_TexBind(0, &mix_tex);
+    set_map(40, 320, 400, 240);
+    set_buffer(mix_verts);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, u_zmap, 0, -0.5f, 0, 0);
+    C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+}
+
 int kh_gpu_present(const KhLayers *a, const KhLayers *b, const KhHud *hud, int a_upper, const KhdaysG3dList *list, const uint8_t *io,
                    const KhdaysVramPages *vram, uint32_t generation, int draw_a, int draw_b)
 {
@@ -1129,7 +1185,17 @@ int kh_gpu_present(const KhLayers *a, const KhLayers *b, const KhHud *hud, int a
     if (a->fresh && a->result.has3d) {
         upload(a->front, &tex_front, 1);
     }
+    if (kh_mix_grab) { /* noch steht das vorige Bild im Ziel */
+        mix_take();
+        kh_mix_grab = 0;
+    }
     if (draw_a) screen(target[a_upper ? 0 : 1], !a_upper, a, &tex_back[0], list, io, hud);
+    if (kh_mix && a_upper && draw_a) {
+        fill = 0;
+        mix_draw();
+        if (kh_mix_keep < 1) mix_take();
+        kh_mix_keep = 1;
+    }
     if (draw_b) screen(target[a_upper ? 1 : 0], a_upper, b, &tex_back[1], NULL, io, NULL);
     fill = 0;
     GSPGPU_FlushDataCache(quads, (u32)nquads * sizeof(Vtx));

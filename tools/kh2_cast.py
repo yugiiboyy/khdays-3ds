@@ -1,13 +1,17 @@
 """Gegner und Figuren aus Days und ihre Gegenstuecke in KH2; schreibt Modell und Zuordnung (bones.txt).
 python tools/kh2_cast.py <iso> <nds> <Zielordner .../3ds/khdays/kh2> [Name-in-Days]..."""
+import math
 import pickle, struct, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kh2img import Kh2  # noqa: E402
 import kh2_pairs, skel  # noqa: E402
 
-# Ellbogen und Haende genau dort, wo Days sie hat: Gegenstaende der Szenen (Axels Eis) haben eine eigene Bahn dorthin
-HANDS = ("e_axe_hb",)
+# Figuren der Szenen und des Schlosses: Rumpf, Ellbogen und Haende genau dort, wo Days sie hat. Ihre Gegenstaende (Axels Eis) haben
+# eine eigene Bahn dorthin, und sie setzen sich, essen und lehnen sich an.
+SCENES = ("e_", "r_")
+# Gegenstaende, die in KH2 im Modell stecken und in Days an einem eigenen Gelenk haengen: das Modell bleibt dann ganz
+PROPS = {"r_dem_lb": {264: ("de_w01", "7.9 -72 271.5 1.45 0.939 0.287 0.086")}}  # Demyx' Sitar; die Drehung bringt ihre Form in Ruhe auf die von Days
 
 # KH2-Modell -> (Teile, die wegfallen: Waffen, die Days selbst zeichnet; Massstab oder None: nach der Hoehe des Halses; Namen in Days)
 CAST = {
@@ -89,6 +93,54 @@ def strip(d, gone):
 KEEP = {"051": "sword_L sword_R saya_L saya_R"}
 
 
+# Schwaenze und Zoepfe: in Days wenige Gelenke, in KH2 eine lange Kette
+TAILS = (("bone_tail00", "bone_tail01", "bone_tail02", "bone_tail03"), ("Bip01_Tail", "Bip01_Tail1"), ("Bone_tail00", "Bone_tail_01"),
+         ("Bip_pony0", "Bip_pony01", "Bip_pony02"), ("Bip_pony", "Bip_pony01"))
+
+
+def tails(at, have, led, scale):
+    """Paare fuer Schwanz oder Zopf: je Days-Gelenk der KH2-Knochen, der auf der Kette gleich weit hinten liegt"""
+    used = set()
+    for b in led:
+        while b >= 0:
+            used.add(b)
+            b = at[b][0]
+    out = []
+    for names in TAILS:
+        if not all(n in have for n in names):
+            continue
+        want = [[c * 100 for c in have[n]] for n in names]
+        best = None
+        for tip in range(len(at)):  # die Kette, die an der Spitze endet und dem Schwanz von Days am naechsten liegt
+            path = [tip]
+            while at[path[-1]][0] >= 0 and at[path[-1]][0] not in used:
+                path.append(at[path[-1]][0])
+            path = path[::-1]
+            if path[0] in used or len(path) < len(names) + 1:
+                continue
+            pts = [[c * scale for c in at[b][1]] for b in path]
+            far = sum(min(math.dist(w, p) for p in pts) for w in want) / len(want)
+            if far < 12 and (best is None or (round(far, 1), -len(path)) < best[0]):
+                best = (round(far, 1), -len(path)), path, pts
+        if best is None:
+            continue
+        _, path, pts = best
+        run = [0.0]
+        for a, b in zip(pts, pts[1:]):
+            run.append(run[-1] + math.dist(a, b))
+        first = min(range(len(path)), key=lambda i: (round(math.dist(pts[i], want[0]), 1), -i))
+        goal, last = run[first], -1
+        for k, n in enumerate(names):
+            goal += math.dist(want[k], want[k - 1]) if k else 0
+            i = min(range(last + 1, len(path)), key=lambda i: (round(abs(run[i] - goal), 1), -i), default=None)
+            if i is None:
+                break
+            out.append((path[i], n))
+            last = i
+        break
+    return out
+
+
 def bones(mdlx, nodes, scale, who):
     """bones.txt fuer das Modell auf den Knoten [(Name, Eltern, Ort)], None ohne passendes Skelett"""
     j = kh2_pairs.joints(mdlx)
@@ -107,18 +159,26 @@ def bones(mdlx, nodes, scale, who):
             lines.append(f"kh2_{bone} {n}")
         return n
     pair(0, "root")
+    scene = who.split()[-1].startswith(SCENES)
+    up = [j["neck"][0][0]] if scene and node("neck") else []
+    while up and up[-1] > 0:
+        up.append(at[up[-1]][0])
+    # Organisation: 0-1-2 ueber der Huefte 3, der Rumpf ab 96 daneben (wie Roxas' N_EX830)
+    coat = scene and j["hips"] == 3 and at[3][0] == 2 and 96 in up and 97 in up and 98 in up and node("spine") and node("spine1")
     # die Huefte dreht sich mit dem Gelenk, an dem in Days die Beine haengen (oft die untere Wirbelsaeule)
     leg = next((nodes[p][0] for n, p, _ in nodes if n == node("thigh", "L") and p >= 0), None)
     low = leg if leg and leg == node("spine") and node("spine1") else None
-    if low:
+    if coat:
+        pair(2, "hips"), pair(97, "spine"), pair(98, "spine1")
+    elif low:
         lines.append(f"kh2_{j['hips']} {low}")
     else:
         pair(j["hips"], "hips")
     mid = [b for b, _ in j["spine"][1:-1]] or [j["spine"][-1][0]]
     if j["root"] == 0 and j["hips"] > 60:  # das Skelett beginnt an der Brust
         lines.pop(0)
-    spines = [w for w in ("spine", "spine1", "spine2") if node(w) and node(w) != low]
-    for b, w in zip(mid[-len(spines):], spines[-len(mid):]):
+    spines = [] if coat else [w for w in ("spine", "spine1", "spine2") if node(w) and node(w) != low]
+    for b, w in zip(mid[-len(spines):], spines[-len(mid):]) if spines else ():
         pair(b, w)
     pair(j["neck"][0][0], "neck")
     pair(j["neck"][min(1, len(j["neck"]) - 1)][0], "head") if len(j["neck"]) > 1 else None
@@ -133,19 +193,30 @@ def bones(mdlx, nodes, scale, who):
         if hand and pair(hand[0], "hand", s):
             limbs.append(f"ik kh2_{arm[1][0]} kh2_{arm[2][0]} kh2_{hand[0]}")
             aligned.append(f"align kh2_{hand[0]} hand")
-            if who.split()[-1] in HANDS:
+            if scene:
                 aligned += [f"place kh2_{arm[2][0]}", f"place kh2_{hand[0]}"]
-    if scale is None:
+    if coat:
+        # die Beine auf denen von Days; der Knoechel steht in KH2 hoeher ueber der Sohle
+        k = have[node("neck")][1] / (at[j["neck"][0][0]][1][1] / 100)
+        for s in "LR":
+            a, b = at[j[s + "foot"]][1], have[node("foot", s)]
+            aligned += [f"place kh2_{j[s + 'thigh']}", f"place kh2_{j[s + 'calf']}",
+                        f"place kh2_{j[s + 'foot']} 0 {a[1] * k - b[1] * 100:.1f} {a[2] * k - b[2] * 100:.1f}"]
+        limbs = [z for z in limbs if not z.endswith("exact")]
+        aligned.append(f"spine kh2_96 kh2_{j['neck'][0][0]} hips kh2_3")
+    if scale is None or coat:
         n = node("neck") or node("upper", "L")
         k = j["neck"][0][0] if node("neck") else j["Larm"][1][0]
         scale = round(have[n][1] / (at[k][1][1] / 100), 3)
+    led = [int(w[0][4:]) for w in map(str.split, lines)]
+    lines += [f"kh2_{b} {n}" for b, n in tails(at, have, led, scale)]
+    lines += [f"kh2_{b} {n}" for b, (n, _) in PROPS.get(who.split()[-1], {}).items()]
+    aligned += [f"align kh2_{b} turn {t}" for b, (_, t) in PROPS.get(who.split()[-1], {}).items()]
     head = [f"# {who}; erzeugt von tools/kh2_cast.py", "switch kh2_models", "pose_degrees 5"]
     if abs(scale - 1) > 0.04:
         head.append(f"scale {scale}")
     if who.split()[-1] in KEEP:
         head.append("keep " + KEEP[who.split()[-1]])
-    if who.split()[0] == "B_EX160": # Saix: seine Haare haengen in der Kapuze, die Spitzen kaemen darunter wieder heraus
-        aligned.append("hide kh2_179 kh2_180 kh2_216 kh2_217 kh2_221 kh2_222 kh2_275 kh2_276 kh2_280 kh2_281")
     return "\n".join(head + lines + limbs + aligned) + "\n"
 
 
@@ -242,7 +313,7 @@ def write(kh2, days, target, wanted=()):
                 continue
             to = target / "graphics" / path / "mdl"
             to.mkdir(parents=True, exist_ok=True)
-            (to / (name + ".mdlx")).write_bytes(data)
+            (to / (name + ".mdlx")).write_bytes(mdlx if name in PROPS else data)
             (to / (name + ".bones.txt")).write_text(text, encoding="utf-8", newline="\n")
             total += len(data)
             if rest:

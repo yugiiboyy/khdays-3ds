@@ -304,7 +304,8 @@ static bool kh_seated(const Model &m, const Mat &root)
 
 '''
 AGAIN = '''// 3DS: ferne oder unsichtbare Gegner bewegen sich nur bei jeder zweiten 3D-Liste neu; dazwischen traegt ihr Platz die
-// letzte Haltung weiter. Figuren mit Umhang oder Waffe (Roxas, die Organisation) rechnen immer.
+// letzte Haltung weiter. Andere Figuren ohne Waffe in der Hand (die Organisation im Schloss) ebenso, in der Naehe aber nur, solange
+// sie fast stillhalten. Roxas und alle mit Waffe rechnen immer.
 struct KhKept {
     Mat back;                // vom Platz der Figur weg
     std::vector<Mat> skin;
@@ -313,6 +314,7 @@ struct KhKept {
     u32 vblank = 0;
     int age = 0;
     u32 turn = 0; // im Gedraenge rechnen die Figuren abwechselnd
+    std::vector<std::array<float, 3>> places; // die Gelenke von Days, von der Figur aus gesehen
 };
 static std::map<const void *, KhKept> kh_kept;
 static u32 kh_turns, kh_picture_at, kh_picture;
@@ -336,9 +338,37 @@ static bool in_view(const Model &m, const Mat &proj, float &ymin, float &ymax);
 
 static bool kh_may_keep(const Model &m)
 {
-    if (drawn_object == nullptr || !m.kh2_motions || m.secondary || m.own || m.own_motion || !m.held_name.empty() || !saved_joints.empty())
+    if (drawn_object == nullptr || m.secondary || m.own || m.own_motion || !m.held_name.empty() || m.name.rfind("ba/ch/r", 0) == 0)
         return false;
     return std::all_of(m.kh2_weapon.begin(), m.kh2_weapon.end(), [](int j) { return j < 0; });
+}
+
+// Wo die Gelenke von Days stehen und wohin sie zeigen, von der Figur aus (Meter)
+static void kh_places(const Model &m, const Mat &back, std::vector<std::array<float, 3>> &out)
+{
+    out.clear();
+    for (std::size_t g = 0; g < node_move.size(); ++g) {
+        if (!node_sent[g])
+            continue;
+        const Mat at = mul(back, node_matrix[g]);
+        const float x = length({at[0], at[1], at[2]}), y = length({at[4], at[5], at[6]});
+        const float a = x > 1e-9F ? 0.12F / x : 0.0F, b = y > 1e-9F ? 0.12F / y : 0.0F;
+        out.push_back({at[12] * m.scale + at[0] * a, at[13] * m.scale + at[1] * a, at[14] * m.scale + at[2] * a});
+        out.push_back({at[12] * m.scale + at[4] * b, at[13] * m.scale + at[5] * b, at[14] * m.scale + at[6] * b});
+    }
+}
+static bool kh_still(const Model &m, const Mat &root, const KhKept &k, float most)
+{
+    static std::vector<std::array<float, 3>> now;
+    kh_places(m, inverse(root), now);
+    if (now.size() != k.places.size())
+        return false;
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        const float x = now[i][0] - k.places[i][0], y = now[i][1] - k.places[i][1], z = now[i][2] - k.places[i][2];
+        if (x * x + y * y + z * z > most * most)
+            return false;
+    }
+    return true;
 }
 
 static bool kh_again(const Model &m, const Mat &root, const Mat &proj)
@@ -347,7 +377,7 @@ static bool kh_again(const Model &m, const Mat &root, const Mat &proj)
         return false;
     const auto it = kh_kept.find(drawn_object);
     const u32 now = khdays_events_vblank_count();
-    if (it == kh_kept.end() || it->second.model != &m || now - it->second.vblank > 12U || it->second.age >= 3)
+    if (it == kh_kept.end() || it->second.model != &m || now - it->second.vblank > 18U)
         return false;
     KhKept &k = it->second;
     const Mat by = mul(root, k.back);
@@ -356,7 +386,19 @@ static bool kh_again(const Model &m, const Mat &root, const Mat &proj)
         skin[j] = mul(by, k.skin[j]);
     float top, low;
     const float away = root[12] * root[12] + root[13] * root[13] + root[14] * root[14];
-    if (in_view(m, proj, top, low)) {
+    if (!saved_joints.empty() || !m.kh2_motions || m.name.rfind("Ms/", 0) != 0) { // kein Gegner
+        if (in_view(m, proj, top, low)) {
+            if (std::find(m.face.speakers.begin(), m.face.speakers.end(), dialogue_speaker) != m.face.speakers.end())
+                return false; // spricht gerade
+            // in der Ferne faellt jede zweite Haltung nicht auf; naeher nur, was sich um Millimeter bewegt
+            if (!(k.age < 1 && away > 64.0F) && !(k.age < 3 && kh_still(m, root, k, away > 16.0F ? 0.006F : 0.003F)))
+                return false;
+        } else if (k.age >= 8) {
+            return false;
+        }
+    } else if (k.age >= 3) {
+        return false;
+    } else if (in_view(m, proj, top, low)) {
         const bool full = kh_crowd >= 4; // ab vier Figuren auch die nahen Gegner
         const float near = full ? 2.5F : 7.0F;
         if (k.age >= 1 || away < near * near || (full && ((kh_picture ^ k.turn) & 1U) != 0U))
@@ -384,6 +426,7 @@ static void kh_keep(const Model &m, const Mat &root)
     k.back = inverse(root);
     k.skin = skin;
     k.results = node_results[drawn_object];
+    kh_places(m, k.back, k.places);
     k.model = &m;
     k.vblank = now;
     k.age = 0;
@@ -795,6 +838,12 @@ PATCHES = {
     ],
     # Auf dem 3DS sieht das Spiel jeden Stapel.
     "runtime/mods/models.cpp": [
+        # `weapon … grip x y z`: die Klingen von Days lagen auf dem Handruecken statt in der Faust (KH2s eigene bleiben, wo sie sind)
+        ("        holding_bone = {inverse(turn), inverse(m.joints[j].inverse_bind), khdays_events_vblank_count()};\n",
+         "        Mat fist = kIdentity;\n        if (const auto grip = m.kh_grip.find(static_cast<int>(g)); grip != m.kh_grip.end()) {\n            const auto by = vec(turn, grip->second);\n            fist[12] = by[0], fist[13] = by[1], fist[14] = by[2];\n        }\n"
+         "        holding_bone = {inverse(mul(fist, turn)), inverse(m.joints[j].inverse_bind), khdays_events_vblank_count()};\n"),
+        ("            return mul(joint_frame(j), turn);\n", "            return mul(joint_frame(j), mul(fist, turn));\n"),
+        ("        const Mat weapon = mul(weapon_pose[b], mul(inverse(m.weapon_rest[b]), turn));\n", "        const Mat weapon = mul(fist, mul(weapon_pose[b], mul(inverse(m.weapon_rest[b]), turn)));\n"),
         # Maentel und Anhaenger (source/sway.cpp)
         ("        khdays::secondary::apply_model_secondary(*m.secondary, in, skin);\n    }\n", "        khdays::secondary::apply_model_secondary(*m.secondary, in, skin);\n    }\n    kh_sway(m, skin);\n"),
         ("    if (static_cast<std::uintptr_t>(reinterpret_cast<const unsigned char *>(&here) - khdays_window) >= 0x100000000ULL) {", "    if (static_cast<void>(here), false) {"),
@@ -859,7 +908,21 @@ void draw(Model &m)
          "int kh_backup_write(u32 to, const void *from, u32 size)\n{\n    if (!backup_range(to, size))\n        return 0;\n    memcpy(backup + to, from, size);\n"
          "    backup_changed = 1;\n    backup_extent = to + size > backup_extent ? to + size : backup_extent;\n    return 1;\n}\n"),
     ],
+    # `align <Gelenk> turn x y z Groesse dx dy dz`: ein Gegenstand (Demyx' Sitar) in Ruhe fest gedreht, vergroessert und versetzt (Meter)
+    "runtime/mods/model_bones.cpp": [
+        ("                bones.aligns[b] = kind;\n            } else {\n", "                bones.aligns[b] = kind;\n            } else if (std::string rest; kind == \"turn\" && std::getline(words, rest)) {\n"
+         "                bones.aligns[b] = \"turn \" + rest;\n            } else {\n"),
+    ],
     "runtime/mods/model_load.cpp": [
+        ("            const Mat r = align_part(al->second == \"foot\", own, its, degrees);\n",
+         "#ifdef KH_ALIGN_DUMP\n            for (const auto *c : {&own, &its})\n                for (const auto &p : *c)\n                    if (al->second[0] == 't')\n"
+         "                    khdays_log(\"Wolke %s %s %.4f %.4f %.4f\", joint.name.c_str(), c == &own ? \"KH2\" : \"Days\", static_cast<double>(p[0]), static_cast<double>(p[1]), static_cast<double>(p[2]));\n            if (al->second[0] == 't')\n                for (const auto &mesh : game.meshes)\n                    for (const auto &v : mesh.vertices) {\n                        const std::uint32_t pal = v.joints[0];\n                        if (pal >= game.palette.size()) continue;\n                        Mat pm;\n                        std::copy(game.palette[pal].begin(), game.palette[pal].end(), pm.begin());\n                        const auto at = point(pm, v.position);\n                        khdays_log(\"Alle %u %d %.3f %.3f %.3f\", pal, pal < game.palette_bones.size() && !game.palette_bones[pal].empty() ? (int)game.palette_bones[pal].front().first : -1, (double)(at[0]), (double)(at[1]), (double)(at[2]));\n                    }\n#endif\n"
+         "            const Mat r = al->second[0] == 't' ? fixed_turn(al->second, degrees) : align_part(al->second == \"foot\", own, its, degrees);\n"),
+        ("// Corrects each joint's rest pose to its node's,", "Mat fixed_turn(const std::string &line, float &degrees)\n{\n    std::array<float, 7> a{0, 0, 0, 1};\n"
+         "    std::sscanf(line.c_str(), \"turn %f %f %f %f %f %f %f\", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6]);\n    Mat r = kIdentity;\n    for (std::size_t i = 0; i < 3; ++i) {\n"
+         "        const float c = std::cos(a[i] * 0.01745329F), s = std::sin(a[i] * 0.01745329F);\n        const std::size_t u = (i + 1) % 3, v = (i + 2) % 3;\n"
+         "        Mat t = kIdentity;\n        t[u * 4 + u] = c, t[u * 4 + v] = s, t[v * 4 + u] = -s, t[v * 4 + v] = c;\n        r = mul(t, r);\n    }\n"
+         "    for (std::size_t i = 0; i < 12; ++i)\n        r[i] *= a[3];\n    for (std::size_t i = 0; i < 3; ++i)\n        r[12 + i] = a[4 + i];\n    degrees = std::fabs(a[0]) + std::fabs(a[1]) + std::fabs(a[2]);\n    return r;\n}\n\n// Corrects each joint's rest pose to its node's,"),
         # `hide`: im Sitzen fuehrt der Mantel nicht mehr ueber die Beine. Das Ausgeblendete bleibt als eigenes Netz (kh_seat)
         ("            std::vector<std::uint32_t> kept, fading;\n", "            std::vector<std::uint32_t> kept, fading, seat;\n"),
         ("                    ++dropped;\n                    continue;\n                }\n                to.insert(",
@@ -889,6 +952,9 @@ void draw(Model &m)
     ],
     # Zeichen fuer Zeichen von der SD-Karte zu lesen dauert Sekunden
     "runtime/mods/model_kh2_motions.cpp": [
+        ("words >> by[0] >> by[1] >> by[2]))) {\n                say(\"\\\"\" + line +\n                    \"\\\": write `weapon", "words >> by[0] >> by[1] >> by[2])) ||\n                (words >> r && !(r == \"grip\" && words >> weapon_grip[b][0] >> weapon_grip[b][1] >> weapon_grip[b][2]))) {\n                say(\"\\\"\" + line +\n                    \"\\\": write `weapon"),
+        ("    std::map<std::string, std::array<float, 3>> weapon_degrees;", "    std::map<std::string, std::array<float, 3>> weapon_grip; // 3DS: die Mitte der Faust im Rahmen der Waffe (Meter)\n    std::map<std::string, std::array<float, 3>> weapon_degrees;"),
+        ("= turn_of(weapon_degrees[node]);\n", "= turn_of(weapon_degrees[node]);\n        if (const auto grip = weapon_grip.find(node); grip != weapon_grip.end())\n            model.kh_grip[static_cast<int>(g - model.node_names.begin())] = grip->second;\n"),
         # Roxas mit zwei Schwertern in seinem normalen Modell: die Bewegungen eines `own`-Satzes stammen von einem anderen
         # Modell (`own_skeleton`, `own_bone`); `weapon_by <Gelenk> <Knochen> <Halter> at <Slot>` haelt das Schwert wie dort
         ("    return own_slot(m, slot) ? *m.kh2_own_skeleton : *m.kh2_skeleton;\n",
@@ -1152,7 +1218,11 @@ def main():
                     ("    std::vector<Mat> shown;\n", "    std::vector<Mat> shown;\n    Mat kh_shown_root = kIdentity; // 3DS: `shown` ist die Haut selbst, auf diesem Platz\n    std::vector<Mat> kh_soft; // 3DS: die Haltung vor einem harten Schnitt, wird kurz ausgeblendet\n    float kh_soft_left = 0.0F;\n"),
                     # Beide Matrizen haben fast immer die letzte Zeile 0 0 0 1
                     ("inline Mat mul(const Mat &a, const Mat &b)\n{\n    Mat r{};\n", AFFINE),
-                    ("inline Mat inverse(const Mat &m)\n{\n", INVERSE_PARTS)]:
+                    ("inline Mat inverse(const Mat &m)\n{\n", INVERSE_PARTS),
+                    ("    std::vector<Mat> kh2_weapon_turn;", "    std::map<int, std::array<float, 3>> kh_grip; // 3DS: `weapon … grip`, je Gelenk des Spiels\n    std::vector<Mat> kh2_weapon_turn;"),
+                    # ein Gegenstand mit `align … turn` darf neben seinem Gelenk sitzen: der Versatz steht in der Korrektur (sonst null)
+                    ("    k[12] = at[0] - h[0];\n    k[13] = at[1] - h[1];\n    k[14] = at[2] - h[2];\n    return k;\n",
+                     "    k[12] += at[0] - h[0];\n    k[13] += at[1] - h[1];\n    k[14] += at[2] - h[2];\n    return k;\n")]:
                 assert text.count(before) == 1, before
                 text = text.replace(before, after)
         if rel == "gfx/g3d.h":
